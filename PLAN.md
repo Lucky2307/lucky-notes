@@ -1,0 +1,160 @@
+# Plan — v0 first, everything else later
+
+The rule: **ship the smallest fun thing, use it, then earn each next feature.** Anything
+that isn't needed to watch a message appear on the Deck is "later".
+
+`IDEAS.md` is the menu. This file is the order we eat it in.
+
+**Decided:** Go. `luckyisk.com` is empty → the drop page lives at the root. The display
+and wall are never public: the app listens on two ports, and only the public one is
+tunnelled.
+
+---
+
+## v0 — one evening: a note appears
+
+That's the whole feature. No art, no stats, no channels, no admin UI, no session work.
+
+**What it does**
+
+- Black screen on the Deck.
+- You open `luckyisk.com` on your phone, type, send.
+- The note fades in, sits for ~12 s, fades out, back to black.
+
+**Two listeners, one process**
+
+| Port | Bound to | Served to | What |
+|---|---|---|---|
+| 8080 | `127.0.0.1` | cloudflared → the internet | `GET /` form · `POST /send` |
+| 8081 | `127.0.0.1` | the Deck's browser only | `GET /` display · `GET /api/feed` (SSE) |
+
+cloudflared points `luckyisk.com` → `http://localhost:8080`. Port 8081 is never in
+any ingress rule, so the display and the wall cannot be reached from outside — no
+auth, no token, no path trick needed. The public side simply doesn't have those routes.
+
+**Scope**
+
+| | |
+|---|---|
+| Language | Go (stdlib only: `net/http`, `html/template`, `embed`, `encoding/json`) |
+| Storage | one JSON file, capped at 200 messages. No database. |
+| Transport | SSE on `/api/feed`, localhost only. No polling, no WebSockets. |
+| Public routes | `GET /` form · `POST /send` |
+| Display routes | `GET /` (black page) · `GET /api/feed` (SSE) |
+| Config | `PORT=8080`, `DISPLAY_PORT=8081`, `DATA_DIR`, `MAX_LEN=280` |
+| Admin | CLI subcommands over SSH: `blackout on/off`, `hide <id>`, `clear` |
+| Size | ~300 lines total, including both HTML pages |
+
+No slug: the drop page is the root, the domain is the link. If bots ever find it, the
+char cap and killswitch are the answer — and a secret path is a one-line change later
+if you change your mind.
+
+**How you test it in 5 minutes**
+
+1. `go run .` on the Deck.
+2. Open `http://127.0.0.1:8081` in a browser on the Deck. Black.
+3. Open `http://127.0.0.1:8080` on your phone (or the Deck's browser for now), send.
+4. It appears on the 8081 page immediately.
+
+No cage, no autologin, no Docker, no tunnel yet. A normal browser window is enough to
+prove the idea. **This is the point of v0 — find out if it's fun before spending a minute
+on plumbing.**
+
+**Deliberately not included**
+
+Auth · rate limits · Turnstile · cookies · slug · names · moderation · profanity filter ·
+database · WebSockets · channels · state machine · art · stats · clock · QR ·
+sound · admin page · kiosk session · autologin · Docker · tunnel.
+
+Every one of those is in this file's later sections, or in `archive/`.
+
+**Acceptance**
+
+> A friend sends a note from their phone and it shows up on the Deck before they finish
+> putting the phone down.
+
+If that isn't fun, no amount of architecture will save it.
+
+---
+
+## v1 — second evening: make it survive a reboot
+
+Only after v0 has been used for a few days.
+
+- `docker compose` (as you asked): one service, `./data` volume, `restart: unless-stopped`, **both ports published only on `127.0.0.1`** (`8080:8080` and `8081:8081`). The display reaches 8081 on loopback; the internet only ever sees 8080 through the tunnel.
+- cloudflared: add the Public Hostname in the dashboard → `http://localhost:8080`. Done, no config file. (The dashboard can't express "path-only" routing cleanly, so keep using the second port.)
+- **Fix the GPU**: `sudo usermod -aG render,video deck`, log out/in, confirm with `vainfo`. Your `-13` means Chromium is on software rendering right now.
+- Kiosk: `cage` session + GDM autologin, so the panel boots into `http://127.0.0.1:8081`. (Your nested test with the status bar doesn't count as proof — run it from a TTY or as a real session.)
+- `/wall`: last 200 messages, scrollable — on 8081 only, never tunnelled.
+- Hardening that's actually needed at your traffic level: 280-char cap, 1 MB body limit, one send per 10 s per IP. Nothing more.
+
+## v2 — when you're bored: the screen does something when idle
+
+Your idea from D5, and better than the generative-art plan: **a folder of
+photos/videos/art you drop in yourself**, shuffled, dimmed, 30 s each, crossfade. No
+code beyond a directory listing and an `<img>`/`<video>` swap. Needs the GPU fix for
+video.
+
+Plus the QR code, generated **offline** once and committed as an image:
+
+```
+qrencode -o static/qr.png "https://luckyisk.com"
+```
+
+Shown small in a corner when idle. No QR library, no dependency.
+
+## v3 — maybe, someday
+
+TTS reading messages aloud (your D2 note) · doodle pad · homelab stats · channel
+rotation · everything else in `IDEAS.md`. Only if v1 is still fun in a month.
+
+---
+
+## Decisions
+
+### Language — Go
+
+Stdlib `net/http` + `html/template` + `embed`, JSON file, `CGO_ENABLED=0`, ~8 MB static
+binary, `FROM scratch` image. Rust was the other option and is the right call only if
+the practice is the point; the app is small enough that the language doesn't matter for
+performance.
+
+### JSON file, not SQLite
+
+At 200 messages and one an hour, a file behind a mutex is correct. Atomic write
+(temp + rename), cap at 200. Swap to SQLite (`modernc.org/sqlite`, pure Go) the day you
+want queries, not before.
+
+### SSE, not polling
+
+The display is a separate process (Chromium), so the handler that receives `POST /send`
+has to tell the page. Push, not poll: stdlib `http.Flusher` on the server plus a
+subscriber map (~40 lines), `EventSource` in the page (three lines). Instant,
+auto-reconnects, and replays anything missed via `Last-Event-ID` (the event `id:` is the
+message id). A `: ping` heartbeat every 20 s keeps the connection honest. WebSockets
+would add a dependency for a direction you don't need — only server → display is pushed.
+
+### Routes — two ports
+
+`luckyisk.com` (port 8080, tunnelled) is only the drop form at `/` and `POST /send`.
+The display (`/`) and feed (`/api/feed`) live on port 8081, bound to loopback and never
+referenced by cloudflared. That's how "don't expose the display or wall" is enforced:
+they aren't on the public listener at all.
+
+---
+
+## What your spike already settled
+
+- **Wayland, touchscreen works, `cage` runs.** Route B is alive.
+- **`amdgpu_cs_ctx_create2 failed (-13)`** = no GPU access, EACCES. Add yourself to
+  `render` and `video`. Harmless for black-and-text, fatal for video in v2.
+- **Status bar visible** = it ran nested inside GNOME, not as a session. Not a failure;
+  just not the real test. v1 does the real one.
+- **`SetActive` from SSH works** = you already have a working "screen off" button today,
+  before any of this is built.
+
+---
+
+## Open
+
+Nothing. v0 is one file and two templates. Say go.
