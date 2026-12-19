@@ -817,8 +817,8 @@ func runServe() error {
 	disp.HandleFunc("/api/admin/hide", app.handleHide)
 	disp.HandleFunc("/api/admin/clear", app.handleClear)
 
-	pubAddr := "127.0.0.1:" + env("PORT", "8080")
-	dispAddr := "127.0.0.1:" + env("DISPLAY_PORT", "8081")
+	pubAddr := env("BIND_ADDR", "127.0.0.1") + ":" + env("PORT", "8080")
+	dispAddr := env("BIND_ADDR", "127.0.0.1") + ":" + env("DISPLAY_PORT", "8081")
 
 	s1 := &http.Server{Addr: pubAddr, Handler: pub, ReadHeaderTimeout: 5 * time.Second}
 	s2 := &http.Server{Addr: dispAddr, Handler: disp, ReadHeaderTimeout: 5 * time.Second}
@@ -923,6 +923,7 @@ func usage() {
   deckpost clear            forget every message
 
 env:
+  BIND_ADDR=127.0.0.1  listen address (0.0.0.0 in containers)
   PORT=8080          public listener (tunnelled)
   DISPLAY_PORT=8081  display listener (loopback only)
   DATA_DIR=data      where messages.json lives

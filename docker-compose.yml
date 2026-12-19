@@ -1,0 +1,19 @@
+services:
+  deckpost:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: deckpost:local
+    container_name: deckpost
+    restart: unless-stopped
+    environment:
+      PORT: "18080"
+      DISPLAY_PORT: "18081"
+      BIND_ADDR: "0.0.0.0"
+      DATA_DIR: /data
+      MAX_LEN: "${MAX_LEN:-280}"
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:${PUBLIC_PORT:-18080}:18080"
+      - "127.0.0.1:${WALL_PORT:-18081}:18081"

@@ -86,8 +86,8 @@ If that isn't fun, no amount of architecture will save it.
 
 Only after v0 has been used for a few days.
 
-- `docker compose` (as you asked): one service, `./data` volume, `restart: unless-stopped`, **both ports published only on `127.0.0.1`** (`8080:8080` and `8081:8081`). The display reaches 8081 on loopback; the internet only ever sees 8080 through the tunnel.
-- cloudflared: add the Public Hostname in the dashboard → `http://localhost:8080`. Done, no config file. (The dashboard can't express "path-only" routing cleanly, so keep using the second port.)
+- `docker compose` (as you asked): one service, `./data` volume, `restart: unless-stopped`, multi-stage `Dockerfile` (Go build → `scratch`, static binary), **both ports published only on `127.0.0.1`** using non-default host ports **18080 (public)** and **18081 (display/wall)** (`PUBLIC_PORT` / `WALL_PORT` override host side). Container listens on `0.0.0.0:18080` / `0.0.0.0:18081` via `BIND_ADDR=0.0.0.0` (the app default remains `127.0.0.1` for non-container runs). The display reaches `http://localhost:18081` on loopback; the internet only ever sees `18080` through the tunnel.
+- cloudflared: add the Public Hostname in the dashboard → `http://localhost:18080`. Done, no config file. (The dashboard can't express "path-only" routing cleanly, so keep using the second port.)
 - **Fix the GPU**: `sudo usermod -aG render,video deck`, log out/in, confirm with `vainfo`. Your `-13` means Chromium is on software rendering right now.
 - Kiosk: `cage` session + GDM autologin, so the panel boots into `http://127.0.0.1:8081`. (Your nested test with the status bar doesn't count as proof — run it from a TTY or as a real session.)
 - `/wall`: last 200 messages, scrollable — on 8081 only, never tunnelled.

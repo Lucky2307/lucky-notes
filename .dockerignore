@@ -1,0 +1,7 @@
+.git
+.gitignore
+data
+archive
+*.md
+*.exe
+*.log
