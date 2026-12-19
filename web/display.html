@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex, nofollow">
+<title>deck</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+    cursor: none;
+  }
+
+  #stage {
+    position: fixed;
+    inset: 0;
+    transition: opacity 400ms ease;
+  }
+  body.curtain #stage { opacity: 0; }
+
+  /* Each note is a solid box in the physics world, shrink-wrapped to a
+     roughly 3:2 block. JS sets font-size and width; the transform comes
+     from the rigid body. */
+  .note {
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: 8px 6px;
+    box-sizing: border-box;
+    will-change: transform;
+    transition: opacity 420ms ease;
+    white-space: pre-wrap;
+    color: #f2efe9;
+    font: 400 66.56px/1.28 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    letter-spacing: -0.01em;
+    text-align: center;
+  }
+  .note.gone { opacity: 0; }
+
+  .note p {
+    margin: 0;
+    white-space: inherit;
+    overflow-wrap: anywhere;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .note, #stage { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<script src="/matter.min.js"></script>
+<script>
+  (function () {
+    'use strict';
+
+    var stage = document.getElementById('stage');
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    var M = window.Matter;
+    var Engine = M.Engine, Composite = M.Composite, Bodies = M.Bodies, Sleeping = M.Sleeping;
+
+    // ---- tuning ------------------------------------------------------------
+    var STEP = 1000 / 60;
+    var GRAVITY = 1.3;
+    var FLOOR_FRACTION = 0.045;   // margin under the resting notes
+    var CEILING_FRACTION = 0.06;  // the pile may fill the screen; when a note rises above this it counts as full
+    var SIDE_MARGIN = 14;         // how close a note's edge may drop to a wall
+    var DROP_MARGIN = 36;         // starts this far above the top edge
+    var MAX_WAIT = 5000;          // ms before a drop is considered done
+    var HISTORY_LIMIT = 40;       // most messages asked from /api/messages
+    var REST_LIMIT = 260;         // simulation steps per note when rebuilding
+    var PAD_X = 12;               // must match .note horizontal padding (6px * 2)
+
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+
+    function floorY() { return vh * (1 - FLOOR_FRACTION); }
+    function ceilingY() { return vh * CEILING_FRACTION; }
+
+    // ---- engine --------------------------------------------------------------
+    var engine = Engine.create({ enableSleeping: true, gravity: { x: 0, y: GRAVITY } });
+    var world = engine.world;
+
+    (function buildWalls() {
+      var wall = { isStatic: true, friction: 0.9, frictionStatic: 1, restitution: 0 };
+      Composite.add(world, [
+        Bodies.rectangle(vw / 2, floorY() + 60, vw + 2000, 120, wall),  // floor
+        Bodies.rectangle(-60, vh / 2, 120, vh * 6, wall),               // left wall
+        Bodies.rectangle(vw + 60, vh / 2, 120, vh * 6, wall),           // right wall
+      ]);
+    })();
+
+    // ---- state ---------------------------------------------------------------
+    var notes = [];       // placed notes, oldest first: {id, body, el, w, h}
+    var seen = {};        // id -> true, so SSE replays never duplicate
+    var queue = [];       // waiting to drop, oldest first
+    var active = null;    // the note currently in the air
+    var activeAt = 0;
+    var activeEnd = 0;    // when the last drop finished
+    var evicting = false; // pile is resettling after an eviction
+    var blackout = false;
+    var loading = false;
+    var missed = [];      // messages that arrived while a history fetch was in flight
+
+    var raf = 0;
+    var lastT = 0;
+    var acc = 0;
+
+    // Deterministic per-message randomness: same message, same drop column
+    // and tilt on every reload.
+    function seeded(id) {
+      var t = (id * 2654435761) >>> 0;
+      return function () {
+        t = (t + 0x6D2B79F5) >>> 0;
+        var r = Math.imul(t ^ (t >>> 15), 1 | t);
+        r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+        return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    // ---- sizing --------------------------------------------------------------
+
+    var ASPECT = 1.5; // target box width : height (3:2, landscape)
+
+    // Aim for a 3:2 block whose height is at most H. For n chars at font size
+    // f: natural width ~ 0.55*f*n, line height ~ 1.28*f, so the text area is
+    // ~ 0.704*f*f*n. A 3:2 box of height h has area ASPECT*h*h, which gives
+    // f = h * sqrt(ASPECT / (0.704*n)).
+    function fontFor(n) {
+      var h = Math.min(vw * 0.62 / ASPECT, vh * 0.56);
+      var f = h * Math.sqrt(ASPECT / (0.704 * Math.max(n, 1)));
+      var maxF = Math.min(vw * 0.052, 72); // same ceiling the old clamp had at 1280px
+      var minF = 22;
+      return Math.max(minF, Math.min(maxF, f));
+    }
+
+    function makeNote(m) {
+      var el = document.createElement('div');
+      el.className = 'note';
+
+      var p = document.createElement('p');
+      p.textContent = m.body;
+      el.appendChild(p);
+      el.style.fontSize = fontFor(m.body.length) + 'px';
+      stage.appendChild(el);
+
+      // Longest word, so wrapping at spaces doesn't needlessly split one.
+      var probe = document.createElement('span');
+      probe.style.position = 'absolute';
+      probe.style.visibility = 'hidden';
+      probe.style.whiteSpace = 'pre';
+      el.appendChild(probe);
+      var words = m.body.split(/\s+/);
+      var longest = 0;
+      for (var i = 0; i < words.length; i++) {
+        if (!words[i]) continue;
+        probe.textContent = words[i];
+        var ww = probe.getBoundingClientRect().width;
+        if (ww > longest) longest = ww;
+      }
+      el.removeChild(probe);
+
+      // Pick the box width whose measured wrapped block is closest to 3:2.
+      // Line count only steps down as width grows, so width/height never
+      // decreases with width: binary search for the 3:2 crossing. Allowing the
+      // box to be a little wider than its text lets short notes hit 3:2 too.
+      var maxW = Math.floor(vw * 0.78);
+      var minW = Math.min(maxW, Math.max(1, Math.ceil(longest + PAD_X)));
+      el.style.whiteSpace = '';
+
+      function measure(w) {
+        el.style.width = w + 'px';
+        return el.getBoundingClientRect().height;
+      }
+      var bestW = minW, bestErr = Infinity;
+      function consider(w) {
+        if (w < minW || w > maxW) return;
+        var h = measure(w);
+        var err = Math.abs(Math.log((w / h) / ASPECT));
+        if (err < bestErr) { bestErr = err; bestW = w; }
+      }
+
+      var lo = minW, hi = maxW;
+      consider(minW);
+      consider(maxW);
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        var hm = measure(mid);
+        var em = Math.abs(Math.log((mid / hm) / ASPECT));
+        if (em < bestErr) { bestErr = em; bestW = mid; }
+        if (mid / hm < ASPECT) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      consider(lo);
+      consider(hi);
+
+      el.style.width = bestW + 'px';
+      var r = el.getBoundingClientRect();
+      return { el: el, w: r.width, h: r.height };
+    }
+
+    function render() {
+      for (var i = 0; i < notes.length; i++) {
+        var n = notes[i], b = n.body;
+        n.el.style.transform =
+          'translate(' + (b.position.x - n.w / 2).toFixed(2) + 'px,' +
+          (b.position.y - n.h / 2).toFixed(2) + 'px) rotate(' + b.angle.toFixed(5) + 'rad)';
+      }
+    }
+
+    // ---- physics -------------------------------------------------------------
+
+    function spawn(m) {
+      var made = makeNote(m);
+      var w = made.w, h = made.h;
+      var rnd = seeded(m.id);
+
+      var minX = SIDE_MARGIN + w / 2;
+      var maxX = vw - SIDE_MARGIN - w / 2;
+      var x = maxX > minX ? minX + (maxX - minX) * rnd() : vw / 2;
+      var tilt = (rnd() * 2 - 1) * 0.06; // about ±3.4 degrees
+
+      var body = Bodies.rectangle(x, -h / 2 - DROP_MARGIN, w, h, {
+        angle: tilt,
+        restitution: 0.12,
+        friction: 0.65,
+        frictionStatic: 0.9,
+        frictionAir: 0.005,
+        density: 0.0012,
+        sleepThreshold: 45,
+      });
+      Composite.add(world, body);
+
+      var note = { id: m.id, body: body, el: made.el, w: w, h: h };
+      notes.push(note);
+      seen[m.id] = true;
+      return note;
+    }
+
+    function wakeAll() {
+      for (var i = 0; i < notes.length; i++) Sleeping.set(notes[i].body, false);
+    }
+
+    function anyAwake() {
+      var list = Composite.allBodies(world);
+      for (var i = 0; i < list.length; i++) {
+        if (!list[i].isStatic && !list[i].isSleeping) return true;
+      }
+      return false;
+    }
+
+    function simulate(maxSteps) {
+      for (var i = 0; i < maxSteps; i++) {
+        Engine.update(engine, STEP);
+        if (!anyAwake()) break;
+      }
+    }
+
+    function removeNote(n, fade) {
+      Composite.remove(world, n.body);
+      if (fade) {
+        n.el.classList.add('gone');
+        setTimeout(function () {
+          if (n.el.parentNode) n.el.parentNode.removeChild(n.el);
+        }, 480);
+      } else {
+        n.el.remove();
+      }
+    }
+
+    function dropNote(n) { // remove a note from the pile, letting it fade
+      var i = notes.indexOf(n);
+      if (i >= 0) notes.splice(i, 1);
+      removeNote(n, true);
+      wakeAll();
+      start();
+    }
+
+    function overCeiling() {
+      if (notes.length <= 1) return false;
+      var limit = ceilingY();
+      for (var i = 0; i < notes.length; i++) {
+        if (notes[i].body.bounds.min.y < limit) return true;
+      }
+      return false;
+    }
+
+    // Full pile: drop the older half at once and let the newer half resettle,
+    // rather than evicting one note per arrival (or clearing everything).
+    function evictHalf() {
+      if (notes.length <= 1) return false;
+      var count = Math.ceil(notes.length / 2);
+      if (count >= notes.length) count = notes.length - 1;
+      var removed = notes.splice(0, count);
+      for (var i = 0; i < removed.length; i++) removeNote(removed[i], true);
+      wakeAll();
+      return true;
+    }
+
+    // Settle any overflow synchronously (used while rebuilding the pile).
+    function settleCap() {
+      var guard = 20;
+      while (overCeiling() && guard-- > 0) {
+        evictHalf();
+        simulate(REST_LIMIT);
+      }
+    }
+
+    // ---- main loop -----------------------------------------------------------
+
+    function start() {
+      if (!raf) {
+        lastT = 0;
+        acc = 0;
+        raf = requestAnimationFrame(tick);
+      }
+    }
+
+    function takeNext(now) {
+      if (active || evicting || blackout || !queue.length) return;
+      // Drop the next note only once the pile has come to rest (or after a
+      // long wait, so a jittering body can never jam the queue).
+      if (anyAwake() && now - activeEnd < 6000) return;
+
+      var m = queue.shift();
+
+      if (reduce) {
+        // No motion: every arrival is settled synchronously and snapped in.
+        spawn(m);
+        simulate(REST_LIMIT);
+        settleCap();
+        render();
+        activeEnd = now;
+        return;
+      }
+
+      active = spawn(m);
+      activeAt = now;
+    }
+
+    function tick(now) {
+      raf = 0;
+      if (!lastT) lastT = now;
+      var elapsed = Math.min(now - lastT, 100);
+      lastT = now;
+
+      acc += elapsed;
+      var steps = 0;
+      while (acc >= STEP && steps < 6) {
+        Engine.update(engine, STEP);
+        acc -= STEP;
+        steps++;
+      }
+      if (acc > STEP) acc = 0;
+
+      if (active && (active.body.isSleeping || now - activeAt > MAX_WAIT)) {
+        active = null;
+        activeEnd = now;
+      }
+
+      // Full pile: clear the older half at once; the rest resettles.
+      if (!active && !evicting && !anyAwake() && overCeiling()) {
+        evictHalf();
+        evicting = true;
+      }
+      if (evicting && !anyAwake()) evicting = false;
+
+      takeNext(now);
+      render();
+
+      if (active || queue.length || evicting || anyAwake()) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        lastT = 0;
+        acc = 0;
+      }
+    }
+
+    // ---- history -------------------------------------------------------------
+
+    function resetPile() {
+      var list = Composite.allBodies(world);
+      for (var i = 0; i < list.length; i++) {
+        if (!list[i].isStatic) Composite.remove(world, list[i]);
+      }
+      for (var j = 0; j < notes.length; j++) {
+        if (notes[j].el.parentNode) notes[j].el.parentNode.removeChild(notes[j].el);
+      }
+      notes = [];
+      seen = {};
+      queue = [];
+      active = null;
+      evicting = false;
+    }
+
+    function renderHistory(list) {
+      resetPile();
+      for (var i = 0; i < list.length; i++) {
+        var m = list[i];
+        if (!m || typeof m.body !== 'string' || seen[m.id]) continue;
+        spawn(m);
+        simulate(REST_LIMIT);
+        settleCap();
+      }
+      render();
+    }
+
+    function loadHistory() {
+      loading = true;
+      missed = [];
+      fetch('/api/messages?limit=' + HISTORY_LIMIT, { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : []; })
+        .then(function (list) {
+          renderHistory(Array.isArray(list) ? list : []);
+          loading = false;
+          var pending = missed;
+          missed = [];
+          for (var i = 0; i < pending.length; i++) onMessage(pending[i]);
+          start();
+        })
+        .catch(function () {
+          loading = false;
+          missed = [];
+          start();
+        });
+    }
+
+    // ---- feed ----------------------------------------------------------------
+
+    function onMessage(m) {
+      if (!m || typeof m.body !== 'string') return;
+      if (seen[m.id]) return;
+      if (loading) { missed.push(m); return; }
+      seen[m.id] = true;
+      if (blackout) return; // picked up by the history resync when the curtain lifts
+      queue.push(m);
+      start();
+    }
+
+    var es = new EventSource('/api/feed');
+
+    es.addEventListener('state', function (e) {
+      var s = JSON.parse(e.data);
+      var was = blackout;
+      blackout = !!s.blackout;
+      document.body.classList.toggle('curtain', blackout);
+
+      if (blackout && !was) {
+        queue = [];
+        if (active) {
+          var a = active;
+          active = null;
+          dropNote(a);
+        }
+      }
+      if (was && !blackout) {
+        loadHistory();
+      }
+    });
+
+    es.addEventListener('message', function (e) {
+      onMessage(JSON.parse(e.data));
+    });
+
+    es.addEventListener('hide', function (e) {
+      var id = JSON.parse(e.data).id;
+
+      queue = queue.filter(function (m) { return m.id !== id; });
+
+      if (active && active.id === id) {
+        var a = active;
+        active = null;
+        dropNote(a);
+        return;
+      }
+
+      for (var i = 0; i < notes.length; i++) {
+        if (notes[i].id !== id) continue;
+        dropNote(notes[i]);
+        return;
+      }
+    });
+
+    es.addEventListener('clear', function () {
+      queue = [];
+      evicting = false;
+      if (active) {
+        dropNote(active);
+        active = null;
+      }
+      for (var i = 0; i < notes.length; i++) removeNote(notes[i], true);
+      notes = [];
+      seen = {};
+    });
+
+    es.onerror = function () {
+      if (es.readyState === EventSource.CLOSED) {
+        setTimeout(function () { location.reload(); }, 3000);
+      }
+    };
+
+    // Font sizes and box layout are computed in px, so a resize starts fresh.
+    var resizeTimer = 0;
+    window.addEventListener('resize', function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () { location.reload(); }, 300);
+    });
+
+    loadHistory();
+  })();
+</script>
+</body>
+</html>

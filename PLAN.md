@@ -17,16 +17,19 @@ That's the whole feature. No art, no stats, no channels, no admin UI, no session
 
 **What it does**
 
-- Black screen on the Deck.
+- Black screen on the Deck; notes pile up on it, newest on top.
 - You open `luckyisk.com` on your phone, type, send.
-- The note fades in, sits for ~12 s, fades out, back to black.
+- Drops from a random column above the top edge, falls onto whatever is below, and can
+  tip over if its side catches another note. It settles on the pile and stays there.
+- Notes are wrapped into roughly 3:2 blocks. When the pile fills the screen, the
+  older half fades out and the newer half resettles.
 
 **Two listeners, one process**
 
 | Port | Bound to | Served to | What |
 |---|---|---|---|
 | 8080 | `127.0.0.1` | cloudflared → the internet | `GET /` form · `POST /send` |
-| 8081 | `127.0.0.1` | the Deck's browser only | `GET /` display · `GET /api/feed` (SSE) |
+| 8081 | `127.0.0.1` | the Deck's browser only | `GET /` display · `GET /api/feed` (SSE) · `GET /api/messages` (history) |
 
 cloudflared points `luckyisk.com` → `http://localhost:8080`. Port 8081 is never in
 any ingress rule, so the display and the wall cannot be reached from outside — no
@@ -40,10 +43,11 @@ auth, no token, no path trick needed. The public side simply doesn't have those 
 | Storage | one JSON file, capped at 200 messages. No database. |
 | Transport | SSE on `/api/feed`, localhost only. No polling, no WebSockets. |
 | Public routes | `GET /` form · `POST /send` |
-| Display routes | `GET /` (black page) · `GET /api/feed` (SSE) |
+| Display routes | `GET /` (pile page) · `GET /api/feed` (SSE) · `GET /api/messages?limit=N` (history) · `GET /matter.min.js` |
+| Physics | Matter.js 0.20 (vendored, MIT) — oriented boxes, friction, tipping; no build step |
 | Config | `PORT=8080`, `DISPLAY_PORT=8081`, `DATA_DIR`, `MAX_LEN=280` |
 | Admin | CLI subcommands over SSH: `blackout on/off`, `hide <id>`, `clear` |
-| Size | ~300 lines total, including both HTML pages |
+| Size | ~500 lines total, including both HTML pages |
 
 No slug: the drop page is the root, the domain is the link. If bots ever find it, the
 char cap and killswitch are the answer — and a secret path is a one-line change later
@@ -54,7 +58,8 @@ if you change your mind.
 1. `go run .` on the Deck.
 2. Open `http://127.0.0.1:8081` in a browser on the Deck. Black.
 3. Open `http://127.0.0.1:8080` on your phone (or the Deck's browser for now), send.
-4. It appears on the 8081 page immediately.
+4. It falls in on the 8081 page immediately and stays in the pile.
+5. Reload the page: the pile is still there.
 
 No cage, no autologin, no Docker, no tunnel yet. A normal browser window is enough to
 prove the idea. **This is the point of v0 — find out if it's fun before spending a minute
@@ -137,9 +142,39 @@ would add a dependency for a direction you don't need — only server → displa
 ### Routes — two ports
 
 `luckyisk.com` (port 8080, tunnelled) is only the drop form at `/` and `POST /send`.
-The display (`/`) and feed (`/api/feed`) live on port 8081, bound to loopback and never
-referenced by cloudflared. That's how "don't expose the display or wall" is enforced:
-they aren't on the public listener at all.
+The display (`/`), feed (`/api/feed`) and history (`/api/messages`) live on port 8081,
+bound to loopback and never referenced by cloudflared. That's how "don't expose the
+display or wall" is enforced: they aren't on the public listener at all.
+
+### The pile — Animal Stack physics
+
+Each note is a solid box simulated with **Matter.js** (`web/matter.min.js`, vendored
+into the binary, served only on the display port). Every note is wrapped to be
+**roughly 3:2**: font size scales with text length, then the box width is chosen by
+measuring the real wrapped height and picking the width whose width:height ratio is
+closest to 1.5 (binary search, since line count only steps down as width grows) —
+words never split, the width stays ≤ 78vw, and short notes widen slightly to hit 3:2.
+It falls under gravity, bounces (restitution 0.12), tips if its side catches another
+note, and settles with friction. Floor + left/right walls keep notes on screen.
+
+The drop column is **random per message** (`seeded(id)` → deterministic x within
+`SIDE_MARGIN` of the walls, plus a ±3.4° starting tilt), so a reload replays the same
+columns. One note falls at a time; the next starts when the current one sleeps.
+
+Pile cap: when any note rises above **6% from the top** (`CEILING_FRACTION`) — the
+screen is full — the **older half** of the pile fades out at once and the newer half
+wakes and resettles. `hide` removes a note and wakes the pile to close the gap; `clear`
+releases everything; blackout is a curtain over a pile that still exists.
+
+The display rebuilds the pile from `GET /api/messages` on load and on un-blackout by
+replaying arrivals synchronously (same seeded columns, engine stepped to rest), then
+runs rAF only while bodies are awake — idle costs nothing. `prefers-reduced-motion`
+settles each arrival synchronously and snaps it in. A resize reloads the page so boxes
+match the new pixel sizing.
+
+**D5 (blank when idle) is superseded:** the screen now always shows the pile. The
+replacement mitigation for OLED burn-in — dim after 60 s idle, or switch channels — is
+deliberately deferred ("handled later" per the user).
 
 ---
 
@@ -157,4 +192,4 @@ they aren't on the public listener at all.
 
 ## Open
 
-Nothing. v0 is one file and two templates. Say go.
+Nothing. v0 is built — run it, use it for a few days, then v1 only if it's fun.

@@ -1,0 +1,675 @@
+// deckpost — a note appears on the Deck.
+//
+// One process, two listeners:
+//
+//	8080 (public)   GET /            drop form
+//	                POST /send       save + push
+//	8081 (display)  GET /            black kiosk page
+//	                GET /api/feed    server-sent events
+//	                POST /api/admin/{blackout,hide,clear}   (loopback only)
+//
+// No auth, no database, no rate limits. That is the point of v0.
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf8"
+)
+
+//go:embed web/*.html web/matter.min.js
+var webFS embed.FS
+
+const (
+	maxMessages = 200
+	pingEvery   = 20 * time.Second
+	holdMillis  = 12000 // how long a note stays on screen
+)
+
+var maxLen = 280
+
+func init() {
+	if v := os.Getenv("MAX_LEN"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			maxLen = n
+		}
+	}
+}
+
+var (
+	errEmpty   = errors.New("empty message")
+	errTooLong = errors.New("message too long")
+)
+
+// ---------------------------------------------------------------- messages
+
+type Message struct {
+	ID        int64  `json:"id"`
+	Body      string `json:"body"`
+	CreatedAt int64  `json:"created_at"`
+	Hidden    bool   `json:"hidden,omitempty"`
+}
+
+// storeFile is the on-disk shape. One small JSON file; atomic rewrite.
+type storeFile struct {
+	NextID   int64     `json:"next_id"`
+	Blackout bool      `json:"blackout"`
+	Messages []Message `json:"messages"`
+}
+
+type Store struct {
+	mu       sync.Mutex
+	path     string
+	nextID   int64
+	blackout bool
+	msgs     []Message
+}
+
+func OpenStore(dir string) (*Store, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	s := &Store{path: filepath.Join(dir, "messages.json"), nextID: 1}
+	raw, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f storeFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", s.path, err)
+	}
+	s.nextID = f.NextID
+	s.blackout = f.Blackout
+	s.msgs = f.Messages
+	if s.nextID < 1 {
+		s.nextID = 1
+	}
+	for _, m := range s.msgs {
+		if m.ID >= s.nextID {
+			s.nextID = m.ID + 1
+		}
+	}
+	return s, nil
+}
+
+func (s *Store) saveLocked() error {
+	raw, err := json.MarshalIndent(storeFile{
+		NextID:   s.nextID,
+		Blackout: s.blackout,
+		Messages: s.msgs,
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+func (s *Store) Add(body string) (Message, error) {
+	body = strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+	if body == "" {
+		return Message{}, errEmpty
+	}
+	if utf8.RuneCountInString(body) > maxLen {
+		return Message{}, errTooLong
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	m := Message{ID: s.nextID, Body: body, CreatedAt: time.Now().Unix()}
+	s.nextID++
+	s.msgs = append(s.msgs, m)
+	if len(s.msgs) > maxMessages {
+		s.msgs = append([]Message(nil), s.msgs[len(s.msgs)-maxMessages:]...)
+	}
+	if err := s.saveLocked(); err != nil {
+		return Message{}, err
+	}
+	return m, nil
+}
+
+// After returns visible messages newer than id, oldest first.
+func (s *Store) After(id int64) []Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Message, 0, 4)
+	for _, m := range s.msgs {
+		if m.ID > id && !m.Hidden {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (s *Store) MaxID() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.msgs) == 0 {
+		return 0
+	}
+	return s.msgs[len(s.msgs)-1].ID
+}
+
+func (s *Store) Hide(id int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.msgs {
+		if s.msgs[i].ID != id {
+			continue
+		}
+		if s.msgs[i].Hidden {
+			return true, nil
+		}
+		s.msgs[i].Hidden = true
+		return true, s.saveLocked()
+	}
+	return false, nil
+}
+
+func (s *Store) Clear() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.msgs = nil
+	return s.saveLocked()
+}
+
+func (s *Store) SetBlackout(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.blackout = on
+	return s.saveLocked()
+}
+
+func (s *Store) Blackout() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.blackout
+}
+
+// --------------------------------------------------------------------- hub
+
+type event struct {
+	name string
+	data interface{}
+	id   int64
+}
+
+// Hub fans events out to every open SSE connection.
+type Hub struct {
+	mu   sync.Mutex
+	subs map[chan event]struct{}
+}
+
+func NewHub() *Hub {
+	return &Hub{subs: make(map[chan event]struct{})}
+}
+
+func (h *Hub) Subscribe() chan event {
+	ch := make(chan event, 32)
+	h.mu.Lock()
+	h.subs[ch] = struct{}{}
+	h.mu.Unlock()
+	return ch
+}
+
+func (h *Hub) Unsubscribe(ch chan event) {
+	h.mu.Lock()
+	if _, ok := h.subs[ch]; ok {
+		delete(h.subs, ch)
+		close(ch)
+	}
+	h.mu.Unlock()
+}
+
+func (h *Hub) Broadcast(e event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.subs {
+		select {
+		case ch <- e:
+		default:
+			// Stalled reader. Drop it; it resyncs from Last-Event-ID on reconnect.
+		}
+	}
+}
+
+// --------------------------------------------------------------------- app
+
+type App struct {
+	store *Store
+	hub   *Hub
+	tmpl  *template.Template
+}
+
+type dropData struct {
+	MaxLen int
+	Sent   bool
+	Error  string
+	Body   string
+}
+
+func (a *App) handleDrop(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	a.renderDrop(w, http.StatusOK, dropData{
+		MaxLen: maxLen,
+		Sent:   r.URL.Query().Get("sent") == "1",
+	})
+}
+
+func (a *App) renderDrop(w http.ResponseWriter, code int, data dropData) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	if err := a.tmpl.ExecuteTemplate(w, "drop.html", data); err != nil {
+		log.Printf("render drop: %v", err)
+	}
+}
+
+func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := r.ParseForm(); err != nil {
+		a.renderDrop(w, http.StatusBadRequest, dropData{
+			MaxLen: maxLen,
+			Error:  "That didn't fit.",
+		})
+		return
+	}
+
+	body := r.FormValue("body")
+	m, err := a.store.Add(body)
+	switch {
+	case errors.Is(err, errEmpty):
+		a.renderDrop(w, http.StatusBadRequest, dropData{
+			MaxLen: maxLen,
+			Error:  "Say something first.",
+			Body:   body,
+		})
+	case errors.Is(err, errTooLong):
+		a.renderDrop(w, http.StatusBadRequest, dropData{
+			MaxLen: maxLen,
+			Error:  fmt.Sprintf("Keep it under %d characters.", maxLen),
+			Body:   body,
+		})
+	case err != nil:
+		log.Printf("save: %v", err)
+		a.renderDrop(w, http.StatusInternalServerError, dropData{
+			MaxLen: maxLen,
+			Error:  "Couldn't save that. Try again.",
+			Body:   body,
+		})
+	default:
+		a.hub.Broadcast(event{name: "message", data: m, id: m.ID})
+		http.Redirect(w, r, "/?sent=1", http.StatusSeeOther)
+	}
+}
+
+func (a *App) handleDisplay(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := a.tmpl.ExecuteTemplate(w, "display.html", nil); err != nil {
+		log.Printf("render display: %v", err)
+	}
+}
+
+// handleMatter serves the vendored physics engine (Matter.js, MIT) to the
+// display page. Like the display routes, it exists only on the private port.
+func (a *App) handleMatter(w http.ResponseWriter, r *http.Request) {
+	raw, err := webFS.ReadFile("web/matter.min.js")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(raw)
+}
+
+// handleMessages returns the most recent visible messages, oldest first. The
+// display uses it to rebuild its pile after a reload or an un-blackout; the
+// SSE feed only ever carries new events.
+func (a *App) handleMessages(w http.ResponseWriter, r *http.Request) {
+	limit := 40
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= maxMessages {
+			limit = n
+		}
+	}
+
+	msgs := a.store.After(0)
+	if len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+	}
+	if msgs == nil {
+		msgs = []Message{}
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(msgs); err != nil {
+		log.Printf("encode messages: %v", err)
+	}
+}
+
+// handleFeed is the SSE endpoint. Fresh loads get no backlog; reconnects get
+// whatever they missed via Last-Event-ID.
+func (a *App) handleFeed(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	// Subscribe before snapshotting so nothing can slip between the two.
+	ch := a.hub.Subscribe()
+	defer a.hub.Unsubscribe(ch)
+
+	if err := writeEvent(w, "state", map[string]bool{"blackout": a.store.Blackout()}, 0); err != nil {
+		return
+	}
+
+	lastID := a.store.MaxID() // fresh connection: only future messages
+	if v := r.Header.Get("Last-Event-ID"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			lastID = n
+		}
+	}
+	for _, m := range a.store.After(lastID) {
+		if err := writeEvent(w, "message", m, m.ID); err != nil {
+			return
+		}
+		lastID = m.ID
+	}
+	fl.Flush()
+
+	ping := time.NewTicker(pingEvery)
+	defer ping.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case e := <-ch:
+			if e.id > 0 {
+				if e.id <= lastID {
+					continue
+				}
+				lastID = e.id
+			}
+			if err := writeEvent(w, e.name, e.data, e.id); err != nil {
+				return
+			}
+			fl.Flush()
+		case <-ping.C:
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+				return
+			}
+			fl.Flush()
+		}
+	}
+}
+
+func writeEvent(w io.Writer, name string, data interface{}, id int64) error {
+	if id > 0 {
+		if _, err := fmt.Fprintf(w, "id: %d\n", id); err != nil {
+			return err
+		}
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, raw)
+	return err
+}
+
+// ------------------------------------------------------------------- admin
+
+func (a *App) handleBlackout(w http.ResponseWriter, r *http.Request) {
+	on := r.FormValue("on") == "1"
+	if err := a.store.SetBlackout(on); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	a.hub.Broadcast(event{name: "state", data: map[string]bool{"blackout": on}})
+	fmt.Fprintf(w, "blackout %s\n", map[bool]string{true: "on", false: "off"}[on])
+}
+
+func (a *App) handleHide(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "id must be a number", http.StatusBadRequest)
+		return
+	}
+	found, err := a.store.Hide(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "no such message", http.StatusNotFound)
+		return
+	}
+	a.hub.Broadcast(event{name: "hide", data: map[string]int64{"id": id}})
+	fmt.Fprintf(w, "hidden %d\n", id)
+}
+
+func (a *App) handleClear(w http.ResponseWriter, r *http.Request) {
+	if err := a.store.Clear(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	a.hub.Broadcast(event{name: "clear", data: struct{}{}})
+	fmt.Fprintln(w, "cleared")
+}
+
+// -------------------------------------------------------------------- serve
+
+func runServe() error {
+	store, err := OpenStore(env("DATA_DIR", "data"))
+	if err != nil {
+		return err
+	}
+	tmpl, err := template.ParseFS(webFS, "web/*.html")
+	if err != nil {
+		return err
+	}
+	app := &App{store: store, hub: NewHub(), tmpl: tmpl}
+
+	pub := http.NewServeMux()
+	pub.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		app.handleDrop(w, r)
+	})
+	pub.HandleFunc("/send", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		app.handleSend(w, r)
+	})
+
+	disp := http.NewServeMux()
+	disp.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		app.handleDisplay(w, r)
+	})
+	disp.HandleFunc("/api/feed", app.handleFeed)
+	disp.HandleFunc("/api/messages", app.handleMessages)
+	disp.HandleFunc("/matter.min.js", app.handleMatter)
+	disp.HandleFunc("/api/admin/blackout", app.handleBlackout)
+	disp.HandleFunc("/api/admin/hide", app.handleHide)
+	disp.HandleFunc("/api/admin/clear", app.handleClear)
+
+	pubAddr := "127.0.0.1:" + env("PORT", "8080")
+	dispAddr := "127.0.0.1:" + env("DISPLAY_PORT", "8081")
+
+	s1 := &http.Server{Addr: pubAddr, Handler: pub, ReadHeaderTimeout: 5 * time.Second}
+	s2 := &http.Server{Addr: dispAddr, Handler: disp, ReadHeaderTimeout: 5 * time.Second}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	errc := make(chan error, 2)
+	go func() { errc <- s1.ListenAndServe() }()
+	go func() { errc <- s2.ListenAndServe() }()
+
+	log.Printf("public  http://%s/  (drop form)", pubAddr)
+	log.Printf("display http://%s/  (kiosk page)", dispAddr)
+
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	}
+
+	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = s1.Shutdown(shutdown)
+	_ = s2.Shutdown(shutdown)
+	return nil
+}
+
+// ---------------------------------------------------------------------- cli
+
+func runClient(args []string) error {
+	base := "http://127.0.0.1:" + env("DISPLAY_PORT", "8081")
+
+	switch args[0] {
+	case "serve":
+		return runServe()
+
+	case "blackout":
+		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+			return errors.New("usage: deckpost blackout on|off")
+		}
+		on := "0"
+		if args[1] == "on" {
+			on = "1"
+		}
+		out, err := post(base, "/api/admin/blackout", url.Values{"on": {on}})
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+
+	case "hide":
+		if len(args) != 2 {
+			return errors.New("usage: deckpost hide <id>")
+		}
+		if _, err := strconv.ParseInt(args[1], 10, 64); err != nil {
+			return fmt.Errorf("hide: %q is not an id", args[1])
+		}
+		out, err := post(base, "/api/admin/hide", url.Values{"id": {args[1]}})
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+
+	case "clear":
+		out, err := post(base, "/api/admin/clear", nil)
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+
+	case "-h", "--help", "help":
+		usage()
+
+	default:
+		return fmt.Errorf("unknown command %q (try: deckpost help)", args[0])
+	}
+	return nil
+}
+
+func post(base, path string, form url.Values) (string, error) {
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.PostForm(base+path, form)
+	if err != nil {
+		return "", fmt.Errorf("%v (is deckpost running?)", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(raw)))
+	}
+	return string(raw), nil
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `deckpost — a note appears on the Deck
+
+  deckpost                 run the server (same as "deckpost serve")
+  deckpost blackout on|off  hide/show the screen without stopping anything
+  deckpost hide <id>        hide one message
+  deckpost clear            forget every message
+
+env:
+  PORT=8080          public listener (tunnelled)
+  DISPLAY_PORT=8081  display listener (loopback only)
+  DATA_DIR=data      where messages.json lives
+  MAX_LEN=280        message length cap
+`)
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	log.SetFlags(0)
+	if len(os.Args) < 2 {
+		if err := runServe(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if err := runClient(os.Args[1:]); err != nil {
+		log.Fatal(err)
+	}
+}

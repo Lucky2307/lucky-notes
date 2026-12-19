@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex, nofollow">
+<title>leave a note</title>
+<style>
+  :root {
+    --bg: #0a0a0a;
+    --fg: #e8e6e3;
+    --dim: #6f6b66;
+    --line: #24211f;
+    --warm: #ffb86b;
+    --bad: #ff7b72;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    -webkit-text-size-adjust: 100%;
+  }
+  main { width: 100%; max-width: 34rem; }
+  h1 {
+    font-size: 1.05rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: var(--dim);
+    margin: 0 0 18px;
+  }
+  form { display: flex; flex-direction: column; gap: 12px; }
+  textarea {
+    width: 100%;
+    min-height: 9.5rem;
+    resize: vertical;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #111;
+    color: var(--fg);
+    font: inherit;
+    font-size: 1.0625rem;
+    line-height: 1.55;
+    outline: none;
+    transition: border-color .15s ease;
+  }
+  textarea:focus { border-color: #3a3532; }
+  textarea::placeholder { color: #4b4744; }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 2.75rem;
+  }
+  .count {
+    font-variant-numeric: tabular-nums;
+    font-size: .8125rem;
+    color: var(--dim);
+  }
+  .count.over { color: var(--bad); }
+  button {
+    appearance: none;
+    border: 0;
+    border-radius: 999px;
+    padding: 0.7rem 1.5rem;
+    background: var(--fg);
+    color: #0a0a0a;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity .15s ease, transform .06s ease;
+  }
+  button:hover { opacity: .9; }
+  button:active { transform: scale(.98); }
+  button:disabled { opacity: .35; cursor: default; }
+  .note {
+    margin: 20px 0 0;
+    font-size: .875rem;
+    color: var(--dim);
+    text-align: center;
+    min-height: 1.3em;
+  }
+  .note.ok { color: var(--warm); }
+  .note.err { color: var(--bad); }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>leave a note on the deck</h1>
+
+  <form method="post" action="/send" id="f">
+    <textarea
+      id="body"
+      name="body"
+      maxlength="{{.MaxLen}}"
+      placeholder="say something"
+      autocomplete="off"
+      autocapitalize="sentences"
+      spellcheck="false"
+      enterkeyhint="send"
+      required
+      autofocus>{{.Body}}</textarea>
+
+    <div class="row">
+      <span class="count" id="count">0 / {{.MaxLen}}</span>
+      <button type="submit" id="send">send</button>
+    </div>
+  </form>
+
+  {{if .Error}}<p class="note err">{{.Error}}</p>{{else if .Sent}}<p class="note ok">sent.</p>{{else}}<p class="note" id="hint">it shows up on the screen in here.</p>{{end}}
+</main>
+
+<script>
+  (function () {
+    var ta = document.getElementById('body');
+    var count = document.getElementById('count');
+    var send = document.getElementById('send');
+    var hint = document.getElementById('hint');
+    var max = {{.MaxLen}};
+
+    function sync() {
+      var n = Array.from(ta.value).length;
+      count.textContent = n + ' / ' + max;
+      count.classList.toggle('over', n > max);
+      send.disabled = n === 0 || n > max;
+    }
+
+    ta.addEventListener('input', sync);
+    sync();
+    ta.focus();
+
+    // Ctrl/Cmd+Enter sends; plain Enter makes a newline.
+    ta.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        if (!send.disabled) document.getElementById('f').requestSubmit();
+      }
+    });
+
+    document.getElementById('f').addEventListener('submit', function () {
+      if (hint) hint.textContent = 'sending…';
+      send.disabled = true;
+    });
+  })();
+</script>
+</body>
+</html>
