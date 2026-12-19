@@ -3,7 +3,9 @@
 // One process, two listeners:
 //
 //	8080 (public)   GET /            drop form
+//	                GET /api/mine    this browser's visible notes (anon cookie)
 //	                POST /send       save + push (JSON when Accept: application/json)
+//	                POST /api/mine/delete   hide one of this browser's notes
 //	8081 (display)  GET /            black kiosk page
 //	                GET /api/feed    server-sent events
 //	                POST /api/admin/{blackout,hide,clear}   (loopback only)
@@ -13,7 +15,11 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +54,11 @@ const (
 	maxMessages = 200
 	pingEvery   = 20 * time.Second
 	holdMillis  = 12000 // how long a note stays on screen
+
+	// Anonymous per-browser identity: an opaque random token in an HttpOnly
+	// cookie; only its SHA-256 hash is written to messages.json.
+	ownerCookie    = "deck_anon"
+	ownerCookieAge = 365 * 24 * 60 * 60 // one year
 )
 
 var maxLen = 280
@@ -75,10 +86,12 @@ type Message struct {
 }
 
 // storeFile is the on-disk shape. One small JSON file; atomic rewrite.
+// Owners maps a hashed browser token to the message IDs that browser sent.
 type storeFile struct {
-	NextID   int64     `json:"next_id"`
-	Blackout bool      `json:"blackout"`
-	Messages []Message `json:"messages"`
+	NextID   int64              `json:"next_id"`
+	Blackout bool               `json:"blackout"`
+	Messages []Message          `json:"messages"`
+	Owners   map[string][]int64 `json:"owners,omitempty"`
 }
 
 type Store struct {
@@ -87,13 +100,14 @@ type Store struct {
 	nextID   int64
 	blackout bool
 	msgs     []Message
+	owners   map[string][]int64
 }
 
 func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{path: filepath.Join(dir, "messages.json"), nextID: 1}
+	s := &Store{path: filepath.Join(dir, "messages.json"), nextID: 1, owners: map[string][]int64{}}
 	raw, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -108,6 +122,9 @@ func OpenStore(dir string) (*Store, error) {
 	s.nextID = f.NextID
 	s.blackout = f.Blackout
 	s.msgs = f.Messages
+	if f.Owners != nil {
+		s.owners = f.Owners
+	}
 	if s.nextID < 1 {
 		s.nextID = 1
 	}
@@ -116,7 +133,33 @@ func OpenStore(dir string) (*Store, error) {
 			s.nextID = m.ID + 1
 		}
 	}
+	s.pruneOwnersLocked()
 	return s, nil
+}
+
+// pruneOwnersLocked drops IDs that are no longer in the message store (trimmed
+// by the cap or removed by clear), and forgets owners with no messages left.
+func (s *Store) pruneOwnersLocked() {
+	if len(s.owners) == 0 {
+		return
+	}
+	present := make(map[int64]bool, len(s.msgs))
+	for _, m := range s.msgs {
+		present[m.ID] = true
+	}
+	for owner, ids := range s.owners {
+		kept := make([]int64, 0, len(ids))
+		for _, id := range ids {
+			if present[id] {
+				kept = append(kept, id)
+			}
+		}
+		if len(kept) == 0 {
+			delete(s.owners, owner)
+		} else {
+			s.owners[owner] = kept
+		}
+	}
 }
 
 func (s *Store) saveLocked() error {
@@ -124,6 +167,7 @@ func (s *Store) saveLocked() error {
 		NextID:   s.nextID,
 		Blackout: s.blackout,
 		Messages: s.msgs,
+		Owners:   s.owners,
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -135,7 +179,9 @@ func (s *Store) saveLocked() error {
 	return os.Rename(tmp, s.path)
 }
 
-func (s *Store) Add(body string) (Message, error) {
+// Add saves a message and returns it. owner is the hashed browser token (may
+// be empty if cookie generation failed); it is not part of the Message JSON.
+func (s *Store) Add(body, owner string) (Message, error) {
 	body = strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
 	if body == "" {
 		return Message{}, errEmpty
@@ -153,6 +199,13 @@ func (s *Store) Add(body string) (Message, error) {
 	if len(s.msgs) > maxMessages {
 		s.msgs = append([]Message(nil), s.msgs[len(s.msgs)-maxMessages:]...)
 	}
+	s.pruneOwnersLocked()
+	if owner != "" {
+		if s.owners == nil {
+			s.owners = map[string][]int64{}
+		}
+		s.owners[owner] = append(s.owners[owner], m.ID)
+	}
 	if err := s.saveLocked(); err != nil {
 		return Message{}, err
 	}
@@ -166,6 +219,63 @@ func (s *Store) After(id int64) []Message {
 	out := make([]Message, 0, 4)
 	for _, m := range s.msgs {
 		if m.ID > id && !m.Hidden {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// HideOwned hides a message only if it belongs to owner; returns false when the
+// message is unknown or owned by someone else (no existence leak).
+func (s *Store) HideOwned(id int64, owner string) (bool, error) {
+	if owner == "" {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owned := false
+	for _, oid := range s.owners[owner] {
+		if oid == id {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return false, nil
+	}
+	for i := range s.msgs {
+		if s.msgs[i].ID != id {
+			continue
+		}
+		if s.msgs[i].Hidden {
+			return true, nil
+		}
+		s.msgs[i].Hidden = true
+		return true, s.saveLocked()
+	}
+	return false, nil
+}
+
+// Owned returns this sender's visible messages, newest first.
+func (s *Store) Owned(owner string) []Message {
+	if owner == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := s.owners[owner]
+	if len(ids) == 0 {
+		return nil
+	}
+	visible := make(map[int64]Message, len(s.msgs))
+	for _, m := range s.msgs {
+		if !m.Hidden {
+			visible[m.ID] = m
+		}
+	}
+	out := make([]Message, 0, len(ids))
+	for i := len(ids) - 1; i >= 0; i-- {
+		if m, ok := visible[ids[i]]; ok {
 			out = append(out, m)
 		}
 	}
@@ -201,6 +311,7 @@ func (s *Store) Clear() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.msgs = nil
+	s.owners = map[string][]int64{}
 	return s.saveLocked()
 }
 
@@ -297,8 +408,57 @@ func writeJSON(w http.ResponseWriter, code int, v interface{}) {
 	}
 }
 
+// ------------------------------------------------------------ anonymous owner
+
+func validOwnerToken(token string) bool {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	return err == nil && len(raw) == 32
+}
+
+func ownerHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	if i := strings.IndexByte(proto, ','); i >= 0 {
+		proto = proto[:i]
+	}
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+// ensureOwner returns the hashed anonymous browser token, minting and setting
+// a long-lived HttpOnly cookie if the request arrived without a valid one.
+func (a *App) ensureOwner(w http.ResponseWriter, r *http.Request) string {
+	if c, err := r.Cookie(ownerCookie); err == nil && validOwnerToken(c.Value) {
+		return ownerHash(c.Value)
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		log.Printf("owner token: %v", err)
+		return ""
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	http.SetCookie(w, &http.Cookie{
+		Name:     ownerCookie,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   ownerCookieAge,
+		Expires:  time.Now().Add(time.Duration(ownerCookieAge) * time.Second),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPS(r),
+	})
+	return ownerHash(token)
+}
+
 func (a *App) handleDrop(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	a.ensureOwner(w, r)
 	a.renderDrop(w, http.StatusOK, dropData{MaxLen: maxLen})
 }
 
@@ -312,6 +472,7 @@ func (a *App) renderDrop(w http.ResponseWriter, code int, data dropData) {
 
 func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	owner := a.ensureOwner(w, r)
 	jsonReply := wantsJSON(r)
 	var body string
 	fail := func(code int, msg string) {
@@ -332,7 +493,7 @@ func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	body = r.FormValue("body")
-	m, err := a.store.Add(body)
+	m, err := a.store.Add(body, owner)
 	switch {
 	case errors.Is(err, errEmpty):
 		fail(http.StatusBadRequest, "Say something first.")
@@ -394,6 +555,66 @@ func (a *App) handleFont(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "font/woff2")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	_, _ = w.Write(raw)
+}
+
+// handleMine returns this browser's non-hidden notes (newest first) based on
+// the anonymous token cookie. It never accepts an owner identifier from the
+// request, so one visitor cannot ask for another visitor's notes.
+func (a *App) handleMine(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var owner string
+	if c, err := r.Cookie(ownerCookie); err == nil && validOwnerToken(c.Value) {
+		owner = ownerHash(c.Value)
+	}
+	msgs := a.store.Owned(owner)
+	if msgs == nil {
+		msgs = []Message{}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(msgs); err != nil {
+		log.Printf("encode mine: %v", err)
+	}
+}
+
+// handleMineDelete hides one of the cookie owner's own notes and broadcasts
+// the normal hide event, so the Deck removes it from the wall too.
+func (a *App) handleMineDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	if err := r.ParseForm(); err != nil {
+		writeJSON(w, http.StatusBadRequest, sendResult{Error: "That didn't fit."})
+		return
+	}
+	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, sendResult{Error: "id must be a number"})
+		return
+	}
+	var owner string
+	if c, err := r.Cookie(ownerCookie); err == nil && validOwnerToken(c.Value) {
+		owner = ownerHash(c.Value)
+	}
+	found, err := a.store.HideOwned(id, owner)
+	if err != nil {
+		log.Printf("hide owned: %v", err)
+		writeJSON(w, http.StatusInternalServerError, sendResult{Error: "Couldn't delete that. Try again."})
+		return
+	}
+	if !found {
+		writeJSON(w, http.StatusNotFound, sendResult{Error: "No such note."})
+		return
+	}
+	a.hub.Broadcast(event{name: "hide", data: map[string]int64{"id": id}})
+	writeJSON(w, http.StatusOK, sendResult{OK: true, ID: id})
 }
 
 // handleMessages returns the most recent visible messages, oldest first. The
@@ -568,6 +789,9 @@ func runServe() error {
 		app.handleDrop(w, r)
 	})
 	pub.HandleFunc("/fonts/", app.handleFont)
+	pub.HandleFunc("/api/mine", app.handleMine)
+	pub.HandleFunc("/api/mine/delete", app.handleMineDelete)
+	pub.HandleFunc("/matter.min.js", app.handleMatter)
 	pub.HandleFunc("/send", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")

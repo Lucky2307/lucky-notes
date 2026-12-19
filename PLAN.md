@@ -28,7 +28,7 @@ That's the whole feature. No art, no stats, no channels, no admin UI, no session
 
 | Port | Bound to | Served to | What |
 |---|---|---|---|
-| 8080 | `127.0.0.1` | cloudflared → the internet | `GET /` form · `POST /send` |
+| 8080 | `127.0.0.1` | cloudflared → the internet | `GET /` form · `GET /api/mine` · `POST /send` |
 | 8081 | `127.0.0.1` | the Deck's browser only | `GET /` display · `GET /api/feed` (SSE) · `GET /api/messages` (history) |
 
 cloudflared points `luckyisk.com` → `http://localhost:8080`. Port 8081 is never in
@@ -40,9 +40,9 @@ auth, no token, no path trick needed. The public side simply doesn't have those 
 | | |
 |---|---|
 | Language | Go (stdlib only: `net/http`, `html/template`, `embed`, `encoding/json`) |
-| Storage | one JSON file, capped at 200 messages. No database. |
+| Storage | one JSON file, capped at 200 messages; hashed anonymous-browser owner IDs for sender history. No database. |
 | Transport | SSE on `/api/feed`, localhost only. No polling, no WebSockets. |
-| Public routes | `GET /` form · `POST /send` |
+| Public routes | `GET /` form · `GET /api/mine` (this browser's visible notes) · `POST /api/mine/delete` (own note only) · `POST /send` · `GET /matter.min.js` |
 | Display routes | `GET /` (pile page) · `GET /api/feed` (SSE) · `GET /api/messages?limit=N` (history) · `GET /matter.min.js` |
 | Physics | Matter.js 0.20 (vendored, MIT) — oriented boxes, friction, tipping; no build step |
 | Config | `PORT=8080`, `DISPLAY_PORT=8081`, `DATA_DIR`, `MAX_LEN=280` |
@@ -141,10 +141,34 @@ would add a dependency for a direction you don't need — only server → displa
 
 ### Routes — two ports
 
-`luckyisk.com` (port 8080, tunnelled) is only the drop form at `/` and `POST /send`.
-The display (`/`), feed (`/api/feed`) and history (`/api/messages`) live on port 8081,
-bound to loopback and never referenced by cloudflared. That's how "don't expose the
-display or wall" is enforced: they aren't on the public listener at all.
+`luckyisk.com` (port 8080, tunnelled) is only the drop form at `/`, `GET /api/mine`,
+`POST /api/mine/delete` and `POST /send` (plus the vendored `/matter.min.js` and fonts
+needed by the form). The display (`/`), feed (`/api/feed`) and history (`/api/messages`)
+live on port 8081, bound to loopback and never referenced by cloudflared. That's how
+"don't expose the display or wall" is enforced: they aren't on the public listener at
+all.
+
+### Anonymous sender history
+
+The form remembers a visitor's own visible notes without an account. On `GET /` or
+`POST /send`, if the browser has no valid `deck_anon` cookie, the server mints a 32-byte
+random token (`crypto/rand`, base64url, 43 chars) and sets it `HttpOnly`,
+`SameSite=Lax`, `Path=/`, one-year expiry, and `Secure` when TLS or
+`X-Forwarded-Proto: https` is present. Only the token's SHA-256 hex hash is stored in
+`messages.json` as an `owners` map (`hash -> []messageID`); the raw token never hits
+disk. `Store.Add` records new IDs under the owner, trims/prunes the map when the
+200-message cap evicts old notes, and `Clear` empties it. `GET /api/mine` reads only the
+cookie (never an owner parameter) and returns that browser's non-hidden notes newest
+first, same `id`/`body`/`created_at` JSON shape as `/api/messages`; hidden notes, notes
+evicted by the cap, and notes removed by `clear` disappear from it.
+`POST /api/mine/delete` accepts only the cookie owner's own note ID (`Store.HideOwned`),
+marks it hidden, and broadcasts the normal `hide` SSE event so the Deck removes it from
+the wall too; other visitors' IDs and missing cookies get 404. `web/drop.html` fetches
+`/api/mine` after each send / on load and renders a **personal Matter.js wall** (see
+Look). It's device/browser-local by design: clearing cookies, incognito, another
+browser/device or a shared browser means a separate/visible-to-others history.
+Old `messages.json` files without `owners` load fine.
+
 Both listeners serve three self-hosted OFL webfonts (`/fonts/caveat-latin.woff2`,
 `/fonts/fraunces-latin.woff2`, `/fonts/instrument-sans-latin.woff2`) through an explicit
 allowlist; nothing else under `web/fonts/` is reachable. `POST /send` returns JSON when
@@ -172,9 +196,39 @@ fallback) before replaying history, so the 3:2 box measurements use the real gly
 The drop form is a cream paper composer card on a warm near-black desk backdrop
 (`#050505` with a low amber radial falloff and grain), with a Fraunces headline,
 **Instrument Sans** UI text and amber accents. Sending posts in the background with no
-reload and no query flag; a small 3:2 tile confirmation slides into the flow above the
-card and collapses away after ~4.2 s, while validation errors appear inline in the hint
-line. Decorative motion and transitions are disabled under `prefers-reduced-motion`.
+reload and no query flag. Instead of a popup panel, the **whole cream composer card**
+folds into a paper dart: an overlay matched to the card's exact bounds, radius and paper
+shading (showing the just-sent note text for the first beat) fades the text, clips its
+two paper wings from the full box into the dart silhouette around the card's centre,
+and shrinks to dart size (~0.76 s). While this runs the real composer is hidden and the
+hint says “folding it up…”. The dart then glides to the top-right corner (~2.8 s) along
+a curved flight path with one large full loop around the middle; it slows down through
+the twist (half speed, with short smooth ramps) then speeds back up along the exit,
+rotating through the loop to follow the path. Afterwards the cleared composer returns
+with a soft ~0.8 s fade-in and refocuses the textarea. A
+screen-reader-only status announces the send, while validation errors appear inline in
+the hint line. After the plane lands (or when existing notes load), the hint line
+becomes two short tips: “drag a note to move it around” and “hold a note still for 2
+seconds to delete it” (`.note.tips`, preserved newlines). This browser's own visible
+notes live directly on the **existing page
+background** (no separate wall panel or header): a fixed full-viewport Matter.js layer
+sits behind `main` (z-index 0 vs 1), so the warm dark desk background, radial falloff
+and grain stay exactly as they are while this browser's notes drop in a staggered stream
+(~0.5 s between drops, `DROP_GAP = 500`, without waiting for each note to settle first)
+as 3:2 cream paper tiles (Caveat ink, colored-pencil accents, floor and side walls,
+hidden roof clamp, seeded placement) and pile along the bottom of the viewport. The
+header,
+hint and composer card render above them; only the paper composer card catches pointer
+events, so notes partly covered by the box/text still visually sit behind them while
+clicks with visible notes work. Notes can be dragged with mouse/touch via Matter's
+`MouseConstraint` (the stage's wheel preventDefault is removed so page scrolling still
+works); holding still trembles/swells the tile after 1 s and implodes it at 2 s (moving
+>10 px cancels), which calls `POST /api/mine/delete` so the note is hidden in the store
+and the Deck removes it via SSE `hide`. The wall layer is hidden when there are no
+notes, refreshed from `/api/mine` after each send (after the plane animation), and
+adapts to a 390 px phone width. Under `prefers-reduced-motion` the plane animation is
+skipped, notes appear already settled, and decorative motion and transitions are
+disabled.
 
 ### The pile — Animal Stack physics
 

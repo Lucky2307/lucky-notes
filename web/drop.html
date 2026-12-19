@@ -21,6 +21,13 @@
     font-style: normal;
     font-display: swap;
   }
+  @font-face {
+    font-family: "Caveat";
+    src: url("/fonts/caveat-latin.woff2") format("woff2");
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+  }
 
   :root {
     --bg: #070605;
@@ -43,8 +50,9 @@
     min-height: 100vh;
     min-height: 100dvh;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
     padding: max(26px, env(safe-area-inset-top)) 20px max(26px, env(safe-area-inset-bottom));
     color: var(--ink);
     font-family: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -67,7 +75,7 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
     background-size: 160px 160px;
   }
-  main { position: relative; width: 100%; max-width: 32rem; }
+  main { position: relative; z-index: 1; width: 100%; max-width: 32rem; margin: auto 0; pointer-events: none; }
 
   .head { margin: 0 0 26px; padding: 0 4px; animation: rise 520ms var(--out) both; }
   h1 {
@@ -87,51 +95,144 @@
     letter-spacing: .015em;
   }
 
-  /* The confirmation collapses smoothly in flow, so showing and dismissing it
-     never shifts the composer abruptly. JS fills it after a successful send. */
-  .sent-wrap {
-    display: grid;
-    grid-template-rows: 0fr;
-    margin: 0;
+  /* Sent confirmation: the whole composer card lifts off, folds into a dart
+     around its own centre, then flies off the top-right corner. JS sizes and
+     places the overlay over the real card and animates it along the flight
+     path; the wings and crease fold via CSS. */
+  .paper.is-flying {
     opacity: 0;
-    transition: grid-template-rows 320ms var(--out), margin 320ms var(--out), opacity 240ms ease;
+    visibility: hidden;
+    pointer-events: none;
+    transition: none;
   }
-  .sent-wrap.show {
-    grid-template-rows: 1fr;
-    margin: 0 0 16px;
-    opacity: 1;
+  .plane {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    overflow: hidden;
+    pointer-events: none;
+    display: none;
   }
-  .sent-clip { overflow: hidden; min-height: 0; }
-  .sent {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 14px 10px 12px;
-    border: 1px solid rgba(232, 178, 122, .26);
-    border-radius: 16px;
-    background: linear-gradient(180deg, rgba(232, 178, 122, .11), rgba(232, 178, 122, .05));
-    color: #f3dfc6;
-    font-size: .9rem;
-    letter-spacing: .01em;
+  .plane.go { display: block; }
+  .plane-go {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100px;
+    height: 70px;
+    opacity: 0;
+    transform-origin: 50% 50%;
+    will-change: transform, opacity;
   }
-  .mini-tile {
-    flex: 0 0 auto;
+  .plane-fold {
+    position: absolute;
+    inset: 0;
+    filter: drop-shadow(0 20px 28px rgba(0, 0, 0, .55)) drop-shadow(0 8px 12px rgba(0, 0, 0, .35));
+  }
+  .flyer-box {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 20px;
+  }
+  .wing {
+    position: absolute;
+    inset: 0;
     display: block;
-    width: 46px;
-    height: 31px;
-    border-radius: 8px;
-    border: 1px solid rgba(232, 178, 122, .65);
-    background: linear-gradient(180deg, rgba(232, 178, 122, .26), rgba(232, 178, 122, .07)), #15110e;
-    box-shadow: 0 7px 14px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 243, 224, .12);
-    transform-origin: 50% 100%;
+    background:
+      radial-gradient(120% 90% at 18% 0%, var(--paper-hi) 0%, rgba(252, 247, 238, 0) 55%),
+      linear-gradient(180deg, #f6efe2 0%, var(--paper) 100%);
+    clip-path: polygon(0% 0%, 100% 0%, 100% 50%, 0% 50%);
+    will-change: clip-path, filter;
   }
-  .sent-wrap.show .mini-tile {
-    animation: tileDrop 720ms cubic-bezier(.22, 1.35, .36, 1) both;
+  .wing-bottom {
+    clip-path: polygon(0% 50%, 100% 50%, 100% 100%, 0% 100%);
+  }
+  .plane.go .wing-top {
+    animation: foldTop 640ms cubic-bezier(.4, .08, .25, 1) both;
+  }
+  .plane.go .wing-bottom {
+    animation: foldBottom 640ms 90ms cubic-bezier(.4, .08, .25, 1) both;
+  }
+  .crease {
+    position: absolute;
+    left: 28%;
+    top: 50%;
+    width: 68%;
+    height: 1.5px;
+    margin-top: -0.75px;
+    background: linear-gradient(90deg, rgba(74, 55, 38, .06), rgba(74, 55, 38, .5) 22%, rgba(255, 252, 244, .65));
+    opacity: 0;
+    transform-origin: left center;
+  }
+  .plane.go .crease {
+    animation: creaseIn 560ms 120ms ease-out both;
+  }
+  .flyer-message {
+    position: absolute;
+    left: 22px;
+    top: 24px;
+    right: 22px;
+    bottom: 76px;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--paper-ink);
+    font-size: 1.0625rem;
+    font-weight: 450;
+    line-height: 1.55;
+    pointer-events: none;
+  }
+  .plane.go .flyer-message {
+    animation: flyerTextOut 280ms ease-in both;
+  }
+  .trail {
+    position: absolute;
+    right: 94%;
+    top: 50%;
+    width: 58px;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(270deg, rgba(255, 247, 231, .5), rgba(255, 247, 231, 0));
+    opacity: 0;
+    transform: translateY(-50%) scaleX(.2);
+    transform-origin: 100% 50%;
+  }
+  .plane.go .trail {
+    animation: planeTrail 3560ms linear both;
+  }
+
+  @keyframes foldTop {
+    0%, 10% { clip-path: polygon(0% 0%, 100% 0%, 100% 50%, 0% 50%); filter: brightness(1); }
+    55% { clip-path: polygon(4% 4%, 95% 44%, 95% 50%, 14% 50%); filter: brightness(1.02); }
+    100% { clip-path: polygon(8% 10%, 96% 50%, 96% 50%, 28% 50%); filter: brightness(1.04); }
+  }
+  @keyframes foldBottom {
+    0%, 10% { clip-path: polygon(0% 50%, 100% 50%, 100% 100%, 0% 100%); filter: brightness(1); }
+    55% { clip-path: polygon(14% 50%, 95% 50%, 95% 64%, 4% 96%); filter: brightness(.97); }
+    100% { clip-path: polygon(28% 50%, 96% 50%, 96% 50%, 8% 90%); filter: brightness(.9); }
+  }
+  @keyframes creaseIn {
+    0% { opacity: 0; transform: scaleX(.15); }
+    60% { opacity: .85; transform: scaleX(.92); }
+    100% { opacity: .55; transform: scaleX(1); }
+  }
+  @keyframes flyerTextOut {
+    0% { opacity: 1; }
+    35% { opacity: .85; }
+    100% { opacity: 0; }
+  }
+  @keyframes planeTrail {
+    0%, 21% { opacity: 0; transform: translateY(-50%) scaleX(.2); }
+    27% { opacity: .5; transform: translateY(-50%) scaleX(1); }
+    92% { opacity: .32; transform: translateY(-50%) scaleX(1); }
+    100% { opacity: 0; transform: translateY(-50%) scaleX(1); }
   }
 
   form { animation: rise 600ms 70ms var(--out) both; }
   .paper {
     position: relative;
+    pointer-events: auto;
     padding: 20px 20px 16px;
     border-radius: 20px;
     color: var(--paper-ink);
@@ -143,7 +244,7 @@
       0 14px 28px -14px rgba(0, 0, 0, .6),
       inset 0 1px 0 rgba(255, 255, 255, .75),
       inset 0 0 0 1px rgba(255, 255, 255, .28);
-    transition: transform 320ms var(--spring), box-shadow 320ms ease;
+    transition: opacity 800ms cubic-bezier(.4, 0, .2, 1), transform 320ms var(--spring), box-shadow 320ms ease;
   }
   .paper::before {
     content: "";
@@ -247,21 +348,133 @@
   }
   .note.ok { color: var(--amber); }
   .note.err { color: var(--bad); }
+  .note.tips { white-space: pre-line; line-height: 1.45; }
+
+  /* The sender's own notes live on the page background itself, behind the
+     header and composer card (main sits above at z-index 1; only its paper
+     card catches pointer events). Notes are real Matter.js bodies: they drop
+     in from above, pile on the bottom of the viewport, can be dragged, and
+     can be held to implode/delete. */
+  .wall {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    background: transparent;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .wall[hidden] { display: none; }
+  .wall-stage {
+    position: absolute;
+    inset: 0;
+    touch-action: none;
+  }
+  .wall-note {
+    --accent-rgb: 176, 106, 38;
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: 12px 16px;
+    box-sizing: border-box;
+    border: 1px solid rgba(var(--accent-rgb), .62);
+    border-radius: 13px 10px 12px 11px / 11px 13px 9px 12px;
+    background:
+      repeating-linear-gradient(118deg, rgba(var(--accent-rgb), .10) 0 1px, transparent 1px 8px),
+      linear-gradient(180deg, rgba(255, 255, 255, .46), rgba(255, 255, 255, 0) 34%),
+      linear-gradient(180deg, rgba(var(--accent-rgb), .06), rgba(var(--accent-rgb), 0) 46%),
+      linear-gradient(180deg, rgba(251, 245, 232, .94), rgba(243, 234, 216, .94) 58%, rgba(234, 223, 202, .94));
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 251, 240, .45),
+      inset 0 0 14px rgba(122, 94, 58, .09),
+      0 7px 16px rgba(2, 4, 10, .55);
+    color: #241b13;
+    font-family: "Caveat", "Segoe Print", "Bradley Hand", cursive;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: 0;
+    text-align: center;
+    white-space: pre-wrap;
+    -webkit-font-smoothing: antialiased;
+    cursor: grab;
+    will-change: transform;
+    transition: opacity 360ms ease, filter 360ms ease, box-shadow 280ms ease, border-color 280ms ease;
+  }
+  .wall-note.dragging {
+    z-index: 2;
+    cursor: grabbing;
+  }
+  .wall.wall-dragging, .wall.wall-dragging .wall-note { cursor: grabbing; }
+  .wall-note::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border: 2px solid rgba(var(--accent-rgb), .85);
+    border-radius: inherit;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .wall-note.landed {
+    border-color: rgba(var(--accent-rgb), .95);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 251, 240, .45),
+      0 0 0 2px rgba(var(--accent-rgb), .5),
+      0 0 24px rgba(var(--accent-rgb), .38),
+      0 7px 16px rgba(2, 4, 10, .55);
+  }
+  .wall-note.landed::after { animation: wallLandRing 520ms cubic-bezier(.2, .7, .2, 1) forwards; }
+  @keyframes wallLandRing {
+    0% { opacity: .8; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1.08); }
+  }
+  .wall-note.gone { opacity: 0; filter: blur(2px) brightness(1.4); }
+  .wall-note.imploding {
+    pointer-events: none;
+    animation: wallNoteImplode 380ms cubic-bezier(.45, 0, .75, .25) forwards;
+  }
+  .wall-note.imploding::after {
+    animation: wallImplodeRing 380ms ease-in forwards;
+  }
+  @keyframes wallNoteImplode {
+    0% { transform: var(--base-transform, translate(0px, 0px)) scale(1.07); opacity: 1; filter: brightness(1); }
+    22% { transform: var(--base-transform, translate(0px, 0px)) scale(1.13); opacity: 1; filter: brightness(1.35); }
+    55% { transform: var(--base-transform, translate(0px, 0px)) scale(0.5); opacity: .92; filter: brightness(1.6); }
+    100% { transform: var(--base-transform, translate(0px, 0px)) scale(0.02); opacity: 0; filter: brightness(2.4) blur(3px); }
+  }
+  @keyframes wallImplodeRing {
+    0% { opacity: .85; transform: scale(1.02); }
+    35% { opacity: .7; transform: scale(1.08); }
+    100% { opacity: 0; transform: scale(.2); }
+  }
+  .wall-note p {
+    margin: 0;
+    white-space: inherit;
+    overflow-wrap: anywhere;
+  }
+  .wall-note p::after {
+    content: "";
+    display: block;
+    width: .92em;
+    height: .15em;
+    margin: .1em auto 0;
+    opacity: .62;
+    background-color: rgb(var(--accent-rgb));
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 8' preserveAspectRatio='none'%3E%3Cpath d='M2 5 C 10 1, 16 7, 25 4 S 40 2, 47 5 S 58 6, 62 2' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 8' preserveAspectRatio='none'%3E%3Cpath d='M2 5 C 10 1, 16 7, 25 4 S 40 2, 47 5 S 58 6, 62 2' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  }
 
   @keyframes rise {
     from { opacity: 0; transform: translateY(14px) scale(.985); }
     to { opacity: 1; transform: translateY(0) scale(1); }
   }
-  @keyframes tileDrop {
-    0% { opacity: 0; transform: translateY(-36px) rotate(-12deg) scale(.86); }
-    55% { opacity: 1; transform: translateY(0) rotate(2deg) scale(1.08, .88); }
-    76% { transform: translateY(-5px) rotate(-1.5deg) scale(.97, 1.04); }
-    100% { opacity: 1; transform: translateY(0) rotate(0) scale(1); }
-  }
 
   @media (prefers-reduced-motion: reduce) {
-    .head, form, .note, .sent-wrap.show .mini-tile { animation: none; }
-    .sent-wrap, .paper, button { transition: none; }
+    .head, form, .note { animation: none; }
+    .paper, button, .wall-note { transition: none; }
+    .plane { display: none !important; }
+    .wall-note::after { display: none; }
+    .wall-note.imploding { animation: none; opacity: 0; }
     .paper:focus-within,
     button:hover:not(:disabled),
     button:active:not(:disabled) { transform: none; }
@@ -271,18 +484,9 @@
 <body>
 <main>
   <header class="head">
-    <h1>leave a note<br><span>on the deck</span></h1>
+    <h1>leave a note<br><span>for @lucky</span></h1>
     <p class="sub">anonymous · up to {{.MaxLen}} characters</p>
   </header>
-
-  <div class="sent-wrap" id="sentWrap" aria-hidden="true">
-    <div class="sent-clip">
-      <div class="sent" role="status" aria-live="polite">
-        <span class="mini-tile" aria-hidden="true"></span>
-        <span id="sentText"></span>
-      </div>
-    </div>
-  </div>
 
   <form method="post" action="/send" id="f">
     <label class="sr-only" for="body">Your note</label>
@@ -308,21 +512,214 @@
 
   {{if .Error}}<p class="note err" role="alert">{{.Error}}</p>{{end}}
   <p class="note" id="hint">it shows up on the screen in here.</p>
+  <p class="sr-only" id="status" role="status" aria-live="polite"></p>
 </main>
 
+<div class="wall" id="wall" role="region" aria-label="Your notes" hidden>
+  <div class="wall-stage" id="wallStage"></div>
+</div>
+
+<div class="plane" id="plane" aria-hidden="true">
+  <div class="plane-go">
+    <span class="trail"></span>
+    <div class="plane-fold">
+      <div class="flyer-box">
+        <span class="wing wing-top"></span>
+        <span class="wing wing-bottom"></span>
+        <span class="crease"></span>
+        <span class="flyer-message" id="flyerMessage"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/matter.min.js"></script>
 <script>
   (function () {
     var ta = document.getElementById('body');
     var count = document.getElementById('count');
     var send = document.getElementById('send');
     var hint = document.getElementById('hint');
+    var status = document.getElementById('status');
     var form = document.getElementById('f');
-    var sentWrap = document.getElementById('sentWrap');
-    var sentText = document.getElementById('sentText');
+    var paper = document.querySelector('.paper');
+    var plane = document.getElementById('plane');
+    var planeGo = plane ? plane.querySelector('.plane-go') : null;
+    var flyerBox = plane ? plane.querySelector('.flyer-box') : null;
+    var flyerMessage = document.getElementById('flyerMessage');
     var max = {{.MaxLen}};
     var baseHint = hint.textContent;
+    var HINT_TIPS = 'drag a note to move it around\nhold a note still for 2 seconds to delete it';
     var sending = false;
-    var sentTimer = 0, sentClearTimer = 0;
+    var planeTimer = 0, statusTimer = 0, planeAnim = null;
+
+    function prefersReduced() {
+      return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    }
+
+    // The whole cream composer card folds into a dart around its own centre
+    // and flies off the top-right corner along a path that makes one loop in
+    // the middle. The wings and crease are CSS-animated; the layout match,
+    // flight path and heading along it are generated here as WAAPI keyframes.
+    function launchPlane(body) {
+      if (!plane || !planeGo || !paper || prefersReduced()) return false;
+      clearTimeout(planeTimer);
+      if (planeAnim) { planeAnim.cancel(); planeAnim = null; }
+      plane.classList.remove('go');
+      paper.classList.remove('is-flying');
+      void plane.offsetWidth;
+
+      var rect = paper.getBoundingClientRect();
+      var boxW = rect.width, boxH = rect.height;
+      if (boxW < 2 || boxH < 2) return false;
+      var start = { x: rect.left + boxW / 2, y: rect.top + boxH / 2 };
+      var end = { x: window.innerWidth + 110, y: -110 };
+      var dx = end.x - start.x, dy = end.y - start.y;
+
+      planeGo.style.width = boxW.toFixed(1) + 'px';
+      planeGo.style.height = boxH.toFixed(1) + 'px';
+      if (flyerBox) {
+        var br = getComputedStyle(paper).borderRadius;
+        if (br) flyerBox.style.borderRadius = br;
+      }
+      if (flyerMessage) flyerMessage.textContent = body || '';
+
+      var targetW = Math.min(250, Math.max(150, window.innerWidth * 0.20));
+      var scaleTo = Math.max(0.42, Math.min(0.62, targetW / boxW));
+      var targetH = targetW * (boxH / boxW);
+      var halfDiag = Math.hypot(targetW / 2, targetH / 2) * 1.12; // largest dart half-extent in flight
+
+      // Loop centre and radius: a generous twist placed partway along the
+      // journey, clamped so the whole loop plus the dart stays on screen
+      // (including narrow phones).
+      var loopR = Math.max(28, Math.min(108, dx * 0.18, Math.abs(dy) * 0.19));
+      var loop = { x: start.x + dx * 0.32, y: start.y + dy * 0.36 };
+      var margin = 8;
+      var maxLoopX = window.innerWidth - margin - halfDiag - loopR;
+      if (loop.x > maxLoopX) loop.x = Math.max(start.x, maxLoopX);
+      var widthRoom = window.innerWidth - margin - halfDiag - loop.x;
+      if (widthRoom < loopR) loopR = Math.max(28, widthRoom);
+      var minLoopY = margin + halfDiag + loopR;
+      if (loop.y < minLoopY) loop.y = minLoopY;
+      var bottomRoom = window.innerHeight - margin - halfDiag - loop.y;
+      if (bottomRoom < loopR) loopR = Math.max(28, bottomRoom);
+      // The path crosses itself at the loop's lower-right point, heading
+      // up-right; both the approach and exit curves share that tangent.
+      var T = { x: Math.SQRT1_2, y: -Math.SQRT1_2 };
+      var cross = { x: loop.x + loopR * T.x, y: loop.y - loopR * T.y };
+      var back = Math.hypot(cross.x - start.x, cross.y - start.y);
+      var c0 = { x: cross.x - T.x * Math.max(40, Math.min(160, back * 0.35)), y: cross.y - T.y * Math.max(40, Math.min(160, back * 0.35)) };
+      var fwd = Math.hypot(end.x - cross.x, end.y - cross.y);
+      var c1 = { x: cross.x + T.x * Math.max(40, Math.min(220, fwd * 0.4)), y: cross.y + T.y * Math.max(40, Math.min(220, fwd * 0.4)) };
+
+      function quad(p0, c, p1, t) {
+        var u = 1 - t;
+        return { x: u * u * p0.x + 2 * u * t * c.x + t * t * p1.x, y: u * u * p0.y + 2 * u * t * c.y + t * t * p1.y };
+      }
+      // Dense polyline for arc-length sampling.
+      var pts = [{ x: start.x, y: start.y }];
+      var i, t;
+      for (i = 1; i <= 60; i++) pts.push(quad(start, c0, cross, i / 60));
+      for (i = 1; i <= 120; i++) {
+        // Screen angle decreasing from 45deg: bottom-right -> right -> top ->
+        // left -> bottom -> back to the crossing point (one counter-clockwise loop).
+        var a = Math.PI / 4 - i / 120 * Math.PI * 2;
+        pts.push({ x: loop.x + loopR * Math.cos(a), y: loop.y + loopR * Math.sin(a) });
+      }
+      for (i = 1; i <= 60; i++) pts.push(quad(cross, c1, end, i / 60));
+      var cum = [0];
+      for (i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+      var totalLen = cum[cum.length - 1];
+      var loopStartF = cum[60] / totalLen;
+      var loopEndF = cum[180] / totalLen;
+
+      // Slow the plane down through the twist (half speed, with short smooth
+      // ramps in and out), then let it speed back up along the exit curve.
+      var SLOW = 0.5;
+      var RAMP = Math.min(0.07, (loopEndF - loopStartF) * 0.3);
+      function speedAt(f) {
+        if (f <= loopStartF - RAMP || f >= loopEndF + RAMP) return 1;
+        if (f >= loopStartF && f <= loopEndF) return SLOW;
+        if (f < loopStartF) {
+          var u = (f - (loopStartF - RAMP)) / RAMP;
+          u = u * u * (3 - 2 * u);
+          return 1 + (SLOW - 1) * u;
+        }
+        var v = ((loopEndF + RAMP) - f) / RAMP;
+        v = v * v * (3 - 2 * v);
+        return 1 + (SLOW - 1) * v;
+      }
+
+      function atLen(s) {
+        s = Math.max(0, Math.min(totalLen, s));
+        var lo = 0, hi = cum.length - 1;
+        while (hi - lo > 1) {
+          var mid = (lo + hi) >> 1;
+          if (cum[mid] <= s) lo = mid; else hi = mid;
+        }
+        var seg = cum[hi] - cum[lo] || 1;
+        var f = (s - cum[lo]) / seg;
+        var p = { x: pts[lo].x + (pts[hi].x - pts[lo].x) * f, y: pts[lo].y + (pts[hi].y - pts[lo].y) * f };
+        var a0 = pts[Math.max(0, lo - 2)], a1 = pts[Math.min(pts.length - 1, hi + 2)];
+        return { x: p.x, y: p.y, angle: Math.atan2(a1.y - a0.y, a1.x - a0.x) * 180 / Math.PI };
+      }
+
+      var FOLD_MS = 760, FLIGHT_MS = 2800, TOTAL = FOLD_MS + FLIGHT_MS;
+      var foldFrac = FOLD_MS / TOTAL;
+      function frame(offset, p, angle, scale, opacity) {
+        return {
+          offset: offset,
+          opacity: opacity,
+          transform: 'translate(' + (p.x - boxW / 2).toFixed(1) + 'px,' + (p.y - boxH / 2).toFixed(1) + 'px) rotate(' + angle.toFixed(2) + 'deg) scale(' + scale.toFixed(4) + ')',
+        };
+      }
+
+      var first = atLen(0);
+      var frames = [
+        frame(0, start, 0, 1, 1),
+        frame(foldFrac * 0.22, start, -1, 1, 1),
+        frame(foldFrac * 0.55, start, -2, 1, 1),
+        frame(foldFrac, first, first.angle, scaleTo, 1),
+      ];
+
+      // Sample the path spatially, then convert arc-length steps to time
+      // offsets through 1/speed so the slow twist gets more of the duration.
+      var STEPS = 64;
+      var timeCum = [0];
+      for (i = 1; i <= STEPS; i++) {
+        var f0 = (i - 1) / STEPS, f1 = i / STEPS;
+        timeCum[i] = timeCum[i - 1] + (1 / speedAt((f0 + f1) / 2)) / STEPS;
+      }
+      var totalTimeWeight = timeCum[STEPS];
+      var prevAngle = first.angle;
+      for (i = 1; i <= STEPS; i++) {
+        var frac = i / STEPS;
+        var q = atLen(totalLen * frac);
+        var ang = q.angle;
+        while (ang - prevAngle > 180) ang -= 360;
+        while (ang - prevAngle < -180) ang += 360;
+        prevAngle = ang;
+        var tfrac = timeCum[i] / totalTimeWeight;
+        frames.push(frame(foldFrac + (1 - foldFrac) * tfrac, q, ang, scaleTo * (1 + 0.12 * frac), i === STEPS ? 0 : 1));
+      }
+
+      paper.classList.add('is-flying');
+      plane.classList.add('go');
+      if (planeGo.animate) {
+        planeAnim = planeGo.animate(frames, { duration: TOTAL, easing: 'linear', fill: 'both' });
+      }
+      planeTimer = setTimeout(function () {
+        plane.classList.remove('go');
+        if (planeAnim) { planeAnim.cancel(); planeAnim = null; }
+        if (flyerMessage) flyerMessage.textContent = '';
+        paper.classList.remove('is-flying');
+        hint.classList.remove('err');
+        showHintTips();
+        ta.focus();
+        if (window.refreshPersonalWall) window.refreshPersonalWall();
+      }, TOTAL + 120);
+      return true;
+    }
 
     function sync() {
       var n = Array.from(ta.value).length;
@@ -334,21 +731,31 @@
     function resetError() {
       if (!hint.classList.contains('err')) return;
       hint.classList.remove('err');
+      hint.classList.remove('tips');
       hint.textContent = baseHint;
     }
 
-    function showSent() {
-      clearTimeout(sentTimer);
-      clearTimeout(sentClearTimer);
-      sentWrap.setAttribute('aria-hidden', 'false');
-      sentText.textContent = "sent — it's on the screen.";
-      sentWrap.classList.add('show');
-      sentTimer = setTimeout(function () {
-        sentWrap.classList.remove('show');
-        sentWrap.setAttribute('aria-hidden', 'true');
-        sentClearTimer = setTimeout(function () { sentText.textContent = ''; }, 340);
-      }, 4200);
+    function showHintTips() {
+      if (hint.classList.contains('err')) return;
+      hint.classList.add('tips');
+      hint.textContent = HINT_TIPS;
     }
+
+    function showSent(body) {
+      clearTimeout(statusTimer);
+      status.textContent = "sent — it's on the screen.";
+      statusTimer = setTimeout(function () { status.textContent = ''; }, 4200);
+      hint.classList.remove('err');
+      if (launchPlane(body)) {
+        hint.classList.remove('tips');
+        hint.textContent = 'folding it up…';
+      } else {
+        showHintTips();
+        ta.focus();
+        if (window.refreshPersonalWall) window.refreshPersonalWall();
+      }
+    }
+    window.showPersonalWallTips = showHintTips;
 
     ta.addEventListener('input', function () {
       resetError();
@@ -365,8 +772,8 @@
       }
     });
 
-    // Send in the background: no reload, no query flag, just an inline
-    // confirmation that folds itself away after a few seconds.
+    // Send in the background: no reload, no query flag; the confirmation is
+    // the paper note folding into a plane and flying off to the top right.
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       if (sending) return;
@@ -376,6 +783,7 @@
 
       sending = true;
       hint.classList.remove('err');
+      hint.classList.remove('tips');
       hint.textContent = 'sending…';
       sync();
 
@@ -399,18 +807,680 @@
         sending = false;
         ta.value = '';
         hint.classList.remove('err');
-        hint.textContent = 'send another whenever you like.';
         sync();
-        showSent();
-        ta.focus();
+        showSent(body);
       }).catch(function (err) {
         sending = false;
+        hint.classList.remove('tips');
         hint.classList.add('err');
         hint.textContent = (err && err.message) ? err.message : "Couldn't send that. Try again.";
         sync();
         ta.focus();
       });
     });
+  })();
+</script>
+<script>
+  (function () {
+    'use strict';
+
+    var M = window.Matter;
+    var wallWrap = document.getElementById('wall');
+    var wallEl = wallWrap;
+    var stage = document.getElementById('wallStage');
+    var hint = document.getElementById('hint');
+    var statusEl = document.getElementById('status');
+
+    if (!wallWrap || !stage || !M) {
+      window.refreshPersonalWall = function () {};
+      return;
+    }
+
+    var Engine = M.Engine, Composite = M.Composite, Bodies = M.Bodies, Body = M.Body, Sleeping = M.Sleeping;
+
+    var ASPECT = 1.5;
+    var STEP = 1000 / 60;
+    var GRAVITY = 1.3;
+    var PAD_X = 34;               // 16px * 2 padding + 1px * 2 border
+    var SIDE_MARGIN = 8;
+    var CENTER_GUTTER = 6;
+    var DROP_MARGIN = 18;
+    var DROP_GAP = 500;           // ms between queued notes starting to drop
+    var REST_LIMIT = 260;
+    var HOLD_WARN = 1000;
+    var HOLD_DELETE = 2000;
+    var HOLD_SLOP = 10;
+    var IMPLODE_MS = 400;
+    var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    var wallBooted = false, wallFetching = false, wallAgain = false;
+    var wallW = 0, wallH = 0, roofGap = 0;
+    var engine = null, world = null, mouse = null, mouseConstraint = null;
+    var notes = [], queue = [], seen = {};
+    var lastDropAt = -DROP_GAP;
+    var dragging = null, hold = null, dragSuppressed = false;
+    var raf = 0, lastT = 0, acc = 0;
+    var hideTimer = 0;
+
+    function seeded(id) {
+      var t = (id * 2654435761) >>> 0;
+      return function () {
+        t = (t + 0x6D2B79F5) >>> 0;
+        var r = Math.imul(t ^ (t >>> 15), 1 | t);
+        r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+        return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    var ACCENTS = [
+      '176, 106, 38',
+      '96, 128, 84',
+      '176, 92, 104',
+      '84, 102, 158',
+      '176, 88, 52',
+    ];
+    function accentFor(id) {
+      var r = seeded((Math.imul(id, 31) + 17) >>> 0)();
+      return ACCENTS[Math.floor(r * ACCENTS.length) % ACCENTS.length];
+    }
+
+    // ---- physics -------------------------------------------------------------
+
+    function initPhysics() {
+      wallW = stage.clientWidth;
+      wallH = stage.clientHeight;
+      if (wallW < 4 || wallH < 4) return false;
+      engine = Engine.create({ enableSleeping: true, gravity: { x: 0, y: GRAVITY } });
+      world = engine.world;
+      roofGap = Math.max(180, Math.round(wallH * 0.65));
+      var floorY = wallH * (1 - 0.045);
+      var wall = {
+        isStatic: true,
+        friction: 0.9,
+        frictionStatic: 1,
+        restitution: 0,
+        collisionFilter: { category: 1, mask: 1, group: 0 },
+      };
+      Composite.add(world, [
+        Bodies.rectangle(wallW / 2, floorY + 60, wallW + 2000, 120, wall),
+        Bodies.rectangle(-60, wallH / 2, 120, wallH * 6, wall),
+        Bodies.rectangle(wallW + 60, wallH / 2, 120, wallH * 6, wall),
+      ]);
+
+      mouse = M.Mouse.create(stage);
+      // The stage now covers the whole page background; don't let Matter
+      // swallow wheel scrolling over it.
+      if (mouse.mousewheel) stage.removeEventListener('wheel', mouse.mousewheel);
+      mouseConstraint = M.MouseConstraint.create(engine, {
+        mouse: mouse,
+        collisionFilter: { category: 2, mask: 1, group: 0 },
+        constraint: { stiffness: 0.2 },
+      });
+      Composite.add(world, mouseConstraint);
+      M.Events.on(mouseConstraint, 'startdrag', onStartDrag);
+      M.Events.on(mouseConstraint, 'enddrag', onEndDrag);
+      stage.addEventListener('mousedown', onPress);
+      stage.addEventListener('touchstart', onPress, { passive: true });
+      window.addEventListener('mouseup', pointerReleased);
+      window.addEventListener('touchend', pointerReleased);
+      window.addEventListener('touchcancel', pointerReleased);
+      window.addEventListener('blur', onBlur);
+      return true;
+    }
+
+    function onPress() {
+      dragSuppressed = false;
+      startWall();
+    }
+
+    function pointerReleased() {
+      if (mouse && mouse.button !== -1) mouse.button = -1;
+      startWall();
+    }
+
+    function onBlur() {
+      if (dragging) releaseDrag();
+      dragSuppressed = false;
+      if (mouse) mouse.button = -1;
+      startWall();
+    }
+
+    function noteFor(body) {
+      for (var i = 0; i < notes.length; i++) {
+        if (notes[i].body === body) return notes[i];
+      }
+      return null;
+    }
+
+    function clearHold() {
+      if (hold && hold.note && hold.note.el) hold.note.el.classList.remove('holding');
+      hold = null;
+    }
+
+    function releaseDrag() {
+      clearHold();
+      if (dragging) {
+        var n = noteFor(dragging);
+        if (n) n.el.classList.remove('dragging');
+      }
+      dragging = null;
+      wallEl.classList.remove('wall-dragging');
+      if (mouseConstraint) {
+        mouseConstraint.body = null;
+        mouseConstraint.constraint.bodyB = null;
+        mouseConstraint.constraint.pointB = null;
+      }
+      if (mouse && mouse.button === 0) dragSuppressed = true;
+    }
+
+    function onStartDrag(ev) {
+      if (dragSuppressed) {
+        mouseConstraint.body = null;
+        mouseConstraint.constraint.bodyB = null;
+        mouseConstraint.constraint.pointB = null;
+        return;
+      }
+      clearHold();
+      dragging = ev.body;
+      var n = noteFor(ev.body);
+      if (n) {
+        n.el.classList.add('dragging');
+        hold = {
+          note: n,
+          body: ev.body,
+          x: mouse.position.x,
+          y: mouse.position.y,
+          held: 0,
+          warned: false,
+        };
+      }
+      wallEl.classList.add('wall-dragging');
+      startWall();
+    }
+
+    function onEndDrag(ev) {
+      var n = noteFor(ev.body);
+      if (n) n.el.classList.remove('dragging');
+      clearHold();
+      dragging = null;
+      wallEl.classList.remove('wall-dragging');
+      wakeAll();
+      startWall();
+    }
+
+    function fontFor(n) {
+      var h = Math.min(wallW * 0.52 / ASPECT, wallH * 0.46);
+      var f = h * Math.sqrt(ASPECT / (0.48 * Math.max(n, 1)));
+      var maxF = Math.min(wallW * 0.045, 58);
+      var minF = 20;
+      return Math.max(minF, Math.min(maxF, f));
+    }
+
+    function makeNote(m) {
+      var el = document.createElement('div');
+      el.className = 'wall-note';
+      el.style.setProperty('--accent-rgb', accentFor(m.id));
+
+      var p = document.createElement('p');
+      p.textContent = m.body;
+      el.appendChild(p);
+      el.style.fontSize = fontFor(m.body.length) + 'px';
+      el.style.visibility = 'hidden';
+      stage.appendChild(el);
+
+      var probe = document.createElement('span');
+      probe.style.position = 'absolute';
+      probe.style.visibility = 'hidden';
+      probe.style.whiteSpace = 'pre';
+      el.appendChild(probe);
+      var words = m.body.split(/\s+/);
+      var longest = 0;
+      for (var i = 0; i < words.length; i++) {
+        if (!words[i]) continue;
+        probe.textContent = words[i];
+        var ww = probe.getBoundingClientRect().width;
+        if (ww > longest) longest = ww;
+      }
+      el.removeChild(probe);
+
+      var maxW = Math.floor(wallW * 0.78);
+      var minW = Math.min(maxW, Math.max(1, Math.ceil(longest + PAD_X)));
+      el.style.whiteSpace = '';
+      function measure(w) {
+        el.style.width = w + 'px';
+        return el.getBoundingClientRect().height;
+      }
+      var bestW = minW, bestErr = Infinity;
+      function consider(w) {
+        if (w < minW || w > maxW) return;
+        var h = measure(w);
+        var err = Math.abs(Math.log((w / h) / ASPECT));
+        if (err < bestErr) { bestErr = err; bestW = w; }
+      }
+      var lo = minW, hi = maxW;
+      consider(minW);
+      consider(maxW);
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        var hm = measure(mid);
+        var em = Math.abs(Math.log((mid / hm) / ASPECT));
+        if (em < bestErr) { bestErr = em; bestW = mid; }
+        if (mid / hm < ASPECT) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      consider(lo);
+      consider(hi);
+
+      el.style.width = bestW + 'px';
+      var r = el.getBoundingClientRect();
+      return { el: el, w: r.width, h: r.height };
+    }
+
+    function transformFor(n, jx, jy, angleJitter, scale) {
+      var b = n.body;
+      return 'translate(' + (b.position.x - n.w / 2 + (jx || 0)).toFixed(2) + 'px,' +
+        (b.position.y - n.h / 2 + (jy || 0)).toFixed(2) + 'px) rotate(' +
+        (b.angle + (angleJitter || 0)).toFixed(5) + 'rad)' +
+        (scale && scale !== 1 ? ' scale(' + scale.toFixed(4) + ')' : '');
+    }
+
+    function renderWall() {
+      for (var i = 0; i < notes.length; i++) {
+        var n = notes[i];
+        if (!reduce && hold && hold.note === n && hold.warned) {
+          var wt = Math.max(0, hold.held - HOLD_WARN);
+          var grow = Math.min(1, wt / 240);
+          grow = 1 - Math.pow(1 - grow, 3);
+          var hs = hold.held;
+          var jx = (Math.sin(hs * 0.11) + 0.45 * Math.sin(hs * 0.29 + 1.7)) * 0.9 * grow;
+          var jy = (Math.cos(hs * 0.09 + 0.5) + 0.4 * Math.sin(hs * 0.23)) * 0.7 * grow;
+          var ja = Math.sin(hs * 0.13) * 0.008 * grow;
+          var sc = 1 + 0.07 * grow;
+          n.el.style.transform = transformFor(n, jx, jy, ja, sc);
+        } else {
+          n.el.style.transform = transformFor(n, 0, 0, 0, 1);
+        }
+      }
+    }
+
+    function wakeAll() {
+      for (var i = 0; i < notes.length; i++) Sleeping.set(notes[i].body, false);
+    }
+
+    function anyAwake() {
+      if (!world) return false;
+      var list = Composite.allBodies(world);
+      for (var i = 0; i < list.length; i++) {
+        if (!list[i].isStatic && !list[i].isSleeping) return true;
+      }
+      return false;
+    }
+
+    function clampRoof() {
+      var limit = -roofGap;
+      for (var i = 0; i < notes.length; i++) {
+        var b = notes[i].body;
+        if (b.bounds.min.y >= limit) continue;
+        var v = Body.getVelocity(b);
+        Body.setPosition(b, { x: b.position.x, y: b.position.y + (limit - b.bounds.min.y) });
+        Sleeping.set(b, false);
+        Body.setVelocity(b, { x: v.x, y: Math.max(0, -v.y) * 0.12 });
+      }
+    }
+
+    function simulate(maxSteps) {
+      for (var i = 0; i < maxSteps; i++) {
+        Engine.update(engine, STEP);
+        clampRoof();
+        if (!anyAwake()) break;
+      }
+    }
+
+    function sideLoads() {
+      var half = wallW / 2;
+      var left = 0, right = 0;
+      for (var i = 0; i < notes.length; i++) {
+        var b = notes[i].body.bounds;
+        var bh = Math.max(0, b.max.y - b.min.y);
+        var xl = Math.max(0, Math.min(b.max.x, half) - Math.max(b.min.x, 0));
+        var xr = Math.max(0, Math.min(b.max.x, wallW) - Math.max(b.min.x, half));
+        left += xl * bh;
+        right += xr * bh;
+      }
+      return [left, right];
+    }
+
+    function spawn(m) {
+      var made = makeNote(m);
+      var w = made.w, h = made.h;
+      var rnd = seeded(m.id);
+      var half = wallW / 2;
+      var loads = sideLoads();
+      var side;
+      if (loads[0] < loads[1] - 1) side = 0;
+      else if (loads[1] < loads[0] - 1) side = 1;
+      else side = rnd() < 0.5 ? 0 : 1;
+
+      var minX = SIDE_MARGIN + w / 2;
+      var maxX = wallW - SIDE_MARGIN - w / 2;
+      var lo, hi;
+      if (side === 0) {
+        lo = minX;
+        hi = Math.min(maxX, half - CENTER_GUTTER);
+      } else {
+        lo = Math.max(minX, half + CENTER_GUTTER);
+        hi = maxX;
+      }
+      if (hi < lo) {
+        lo = minX;
+        hi = maxX;
+      }
+      var x = hi > lo ? lo + (hi - lo) * rnd() : (lo + hi) / 2;
+      var tilt = (rnd() * 2 - 1) * 0.06;
+
+      var body = Bodies.rectangle(x, -h / 2 - DROP_MARGIN, w, h, {
+        angle: tilt,
+        restitution: 0.12,
+        friction: 0.65,
+        frictionStatic: 0.9,
+        frictionAir: 0.005,
+        density: 0.0012,
+        sleepThreshold: 45,
+      });
+      Composite.add(world, body);
+      var note = { id: m.id, body: body, el: made.el, w: w, h: h, landed: false };
+      notes.push(note);
+      seen[m.id] = true;
+      made.el.style.transform = transformFor(note, 0, 0, 0, 1);
+      made.el.style.visibility = '';
+      return note;
+    }
+
+    function removeWallNote(n, fade) {
+      if (hold && hold.note === n) clearHold();
+      if (dragging === n.body) {
+        n.el.classList.remove('dragging');
+        releaseDrag();
+      }
+      Composite.remove(world, n.body);
+      var i = notes.indexOf(n);
+      if (i >= 0) notes.splice(i, 1);
+      if (fade) {
+        n.el.classList.add('gone');
+        setTimeout(function () {
+          if (n.el.parentNode) n.el.parentNode.removeChild(n.el);
+        }, 480);
+      } else {
+        n.el.remove();
+      }
+    }
+
+    function flashLanded(n) {
+      if (!n || !n.el) return;
+      n.el.classList.add('landed');
+      setTimeout(function () { n.el.classList.remove('landed'); }, 620);
+    }
+
+    function deleteFromServer(id) {
+      fetch('/api/mine/delete', {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        },
+        body: new URLSearchParams({ id: String(id) }).toString(),
+        credentials: 'same-origin',
+      }).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          if (!res.ok || !data || !data.ok) {
+            throw new Error((data && data.error) || "Couldn't delete that. Try again.");
+          }
+          return data;
+        });
+      }).then(function () {
+        if (statusEl) {
+          statusEl.textContent = "deleted — it's gone from the deck.";
+          setTimeout(function () {
+            if (statusEl.textContent === "deleted — it's gone from the deck.") statusEl.textContent = '';
+          }, 3600);
+        }
+      }).catch(function (err) {
+        delete seen[id];
+        if (hint) {
+          hint.classList.remove('tips');
+          hint.classList.add('err');
+          hint.textContent = (err && err.message) ? err.message : "Couldn't delete that. Try again.";
+        }
+        refreshWall();
+      });
+    }
+
+    function implodeNote(n) {
+      clearHold();
+      var base = transformFor(n, 0, 0, 0, 1);
+      n.el.style.transform = base;
+      n.el.style.setProperty('--base-transform', base);
+      var i = notes.indexOf(n);
+      if (i >= 0) notes.splice(i, 1);
+      if (dragging === n.body) {
+        n.el.classList.remove('dragging');
+        releaseDrag();
+      }
+      Composite.remove(world, n.body);
+      n.el.classList.remove('holding');
+      wakeAll();
+      updateWallCount();
+      if (reduce) {
+        n.el.remove();
+      } else {
+        n.el.classList.add('imploding');
+        setTimeout(function () {
+          if (n.el.parentNode) n.el.parentNode.removeChild(n.el);
+        }, IMPLODE_MS);
+      }
+      startWall();
+      deleteFromServer(n.id);
+    }
+
+    // ---- wall loop -----------------------------------------------------------
+
+    function startWall() {
+      if (!engine) return;
+      if (!raf) {
+        lastT = 0;
+        acc = 0;
+        raf = requestAnimationFrame(wallTick);
+      }
+    }
+
+    function takeNext(now) {
+      if (!queue.length || !engine) return;
+      if (now - lastDropAt < DROP_GAP) return;
+      var m = queue.shift();
+      lastDropAt = now;
+      if (reduce) {
+        var made = spawn(m);
+        made.landed = true;
+        simulate(REST_LIMIT);
+        renderWall();
+        updateWallCount();
+        return;
+      }
+      spawn(m);
+      updateWallCount();
+    }
+
+    function wallTick(now) {
+      if (!engine) { raf = 0; return; }
+      if (!lastT) lastT = now;
+      var elapsed = Math.min(now - lastT, 100);
+      lastT = now;
+      acc += elapsed;
+      var steps = 0;
+      while (acc >= STEP && steps < 6) {
+        Engine.update(engine, STEP);
+        clampRoof();
+        acc -= STEP;
+        steps++;
+      }
+      if (acc > STEP) acc = 0;
+
+      if (hold) {
+        if (dragging !== hold.body) {
+          clearHold();
+        } else {
+          var hdx = mouse.position.x - hold.x;
+          var hdy = mouse.position.y - hold.y;
+          if (hdx * hdx + hdy * hdy > HOLD_SLOP * HOLD_SLOP) {
+            clearHold();
+          } else {
+            hold.held += elapsed;
+            if (!hold.warned && hold.held >= HOLD_WARN) {
+              hold.warned = true;
+              if (!reduce) hold.note.el.classList.add('holding');
+            }
+            if (hold.held >= HOLD_DELETE) {
+              var doomed = hold.note;
+              implodeNote(doomed);
+            }
+          }
+        }
+      }
+
+      // Flash a note briefly once it first comes to rest; notes now spawn on
+      // their own 0.5 s stagger, so several can be in motion at once.
+      if (!reduce) {
+        for (var i = 0; i < notes.length; i++) {
+          var n = notes[i];
+          if (!n.landed && n.body.isSleeping) {
+            n.landed = true;
+            flashLanded(n);
+          }
+        }
+      }
+
+      takeNext(now);
+      renderWall();
+
+      if (dragging || (mouse && mouse.button === 0) || queue.length || anyAwake()) {
+        raf = requestAnimationFrame(wallTick);
+      } else {
+        raf = 0;
+        lastT = 0;
+        acc = 0;
+      }
+    }
+
+    // ---- wall sync -----------------------------------------------------------
+
+    function updateWallCount() {
+      var total = notes.length + queue.length;
+      if (total > 0) {
+        clearTimeout(hideTimer);
+        hideTimer = 0;
+      } else {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(function () {
+          if (!notes.length && !queue.length) wallWrap.hidden = true;
+        }, reduce ? 0 : 480);
+      }
+    }
+
+    function openWall() {
+      if (!wallWrap.hidden && engine) return true;
+      wallWrap.hidden = false;
+      if (!engine) {
+        if (!initPhysics()) {
+          wallWrap.hidden = true;
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function applyWallList(list) {
+      var server = [];
+      var want = {};
+      for (var i = list.length - 1; i >= 0; i--) {
+        var m = list[i];
+        if (!m || typeof m.body !== 'string') continue;
+        if (want[m.id]) continue;
+        want[m.id] = true;
+        server.push(m);
+      }
+
+      for (var j = notes.length - 1; j >= 0; j--) {
+        if (!want[notes[j].id]) removeWallNote(notes[j], true);
+      }
+      var kept = [];
+      for (var k = 0; k < queue.length; k++) {
+        if (want[queue[k].id]) kept.push(queue[k]);
+        else delete seen[queue[k].id];
+      }
+      queue = kept;
+
+      for (var s = 0; s < server.length; s++) {
+        if (seen[server[s].id]) continue;
+        seen[server[s].id] = true;
+        queue.push(server[s]);
+      }
+
+      if (notes.length + queue.length > 0) {
+        if (!openWall()) return;
+        wakeAll();
+        if (window.showPersonalWallTips) window.showPersonalWallTips();
+      }
+      updateWallCount();
+      if (notes.length || queue.length) startWall();
+    }
+
+    function refreshWall() {
+      if (wallFetching) {
+        wallAgain = true;
+        return;
+      }
+      wallFetching = true;
+      fetch('/api/mine', { cache: 'no-store', credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : []; })
+        .then(function (list) {
+          wallFetching = false;
+          applyWallList(Array.isArray(list) ? list : []);
+          if (wallAgain) {
+            wallAgain = false;
+            refreshWall();
+          }
+        }, function () {
+          wallFetching = false;
+        });
+    }
+
+    function requestWall() {
+      if (!wallBooted) return;
+      refreshWall();
+    }
+    window.refreshPersonalWall = requestWall;
+
+    function bootWall() {
+      if (wallBooted) return;
+      wallBooted = true;
+      refreshWall();
+    }
+
+    if (document.fonts && document.fonts.load) {
+      var fontTimer = setTimeout(bootWall, 1800);
+      var fontLoad = null;
+      try {
+        fontLoad = document.fonts.load('600 28px "Caveat"', 'note');
+      } catch (e) {
+        fontLoad = null;
+      }
+      Promise.resolve(fontLoad)
+        .then(function () { return document.fonts.ready || Promise.resolve(); })
+        .then(function () { clearTimeout(fontTimer); bootWall(); },
+              function () { clearTimeout(fontTimer); bootWall(); });
+    } else {
+      bootWall();
+    }
   })();
 </script>
 </body>

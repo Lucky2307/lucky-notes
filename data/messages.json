@@ -1,101 +1,155 @@
 {
-  "next_id": 20,
+  "next_id": 77,
   "blackout": false,
   "messages": [
     {
-      "id": 1,
-      "body": "hi",
-      "created_at": 1797660860
-    },
-    {
-      "id": 2,
+      "id": 52,
       "body": "Test",
-      "created_at": 1797660866
+      "created_at": 1797675604
     },
     {
-      "id": 3,
-      "body": "echo \"XDG_RUNTIME_DIR=[$XDG_RUNTIME_DIR] WAYLAND_DISPLAY=[$WAYLAND_DISPLAY] DISPLAY=[$DISPLAY]\"",
-      "created_at": 1797660875
+      "id": 53,
+      "body": "Hello",
+      "created_at": 1797676593,
+      "hidden": true
     },
     {
-      "id": 4,
-      "body": "BEEP\nBOOP",
-      "created_at": 1797661442
+      "id": 54,
+      "body": "Try again",
+      "created_at": 1797676600
     },
     {
-      "id": 5,
-      "body": "Awooga",
-      "created_at": 1797661517
+      "id": 55,
+      "body": "Fold it up",
+      "created_at": 1797676665,
+      "hidden": true
     },
     {
-      "id": 6,
-      "body": "Zǎoshang hǎo zhōngguó xiànzài wǒ yǒu BING CHILLING 🥶🍦 wǒ hěn xǐhuān BING CHILLING 🥶🍦 dànshì sùdù yǔ jīqíng 9 bǐ BING CHILLING 🥶🍦 sùdù yǔ jīqíng sùdù yǔ jīqíng 9 wǒ zuì xǐhuān suǒyǐ…xiànzài shì yīnyuè shíjiān zhǔnbèi 1 2 3 liǎng gè lǐbài yǐhòu sùdù yǔ jīqíng 9 ×3 bùyào wàngj",
-      "created_at": 1797661540
+      "id": 56,
+      "body": "AAAAAA",
+      "created_at": 1797676732
     },
     {
-      "id": 7,
+      "id": 57,
+      "body": "Hery",
+      "created_at": 1797676741
+    },
+    {
+      "id": 58,
+      "body": "Hey",
+      "created_at": 1797676759
+    },
+    {
+      "id": 59,
+      "body": "Hey hey",
+      "created_at": 1797676818
+    },
+    {
+      "id": 60,
+      "body": "Yello",
+      "created_at": 1797677244
+    },
+    {
+      "id": 61,
       "body": "CURSE OF RA 𓀀 𓀁 𓀂 𓀃 𓀄 𓀅 𓀆 𓀇 𓀈 𓀉 𓀊 𓀋 𓀌 𓀍 𓀎 𓀏 𓀐 𓀑 𓀒 𓀓 𓀔 𓀕 𓀖 𓀗 𓀘 𓀙 𓀚 𓀛 𓀜 𓀝 𓀞 𓀟 𓀠 𓀡 𓀢 𓀣 𓀤 𓀥 𓀦 𓀧 𓀨 𓀩 𓀪 𓀫 𓀬 𓀭 𓀮 𓀯 𓀰 𓀱 𓀲 𓀳 𓀴 𓀵 𓀶 𓀷 𓀸 𓀹 𓀺 𓀻 𓀼 𓀽 𓀾 𓀿 𓁀 𓁁 𓁂 𓁃 𓁄 𓁅 𓁆 𓁇 𓁈 𓁉 𓁊 𓁋 𓁌 𓁍 𓁎 𓁏 𓁐 𓁑 𓀄 𓀅 𓀆",
-      "created_at": 1797661555
+      "created_at": 1797677265
     },
     {
-      "id": 8,
-      "body": "ls -ld /run/user/$(id -u)",
-      "created_at": 1797662190
+      "id": 62,
+      "body": "WWWWWWWWWW",
+      "created_at": 1797677576
     },
     {
-      "id": 9,
-      "body": "systemd-analyze cat-config systemd/logind.conf | grep -nE 'IdleAction|IdleActionSec|\\.conf'",
-      "created_at": 1797662197
+      "id": 63,
+      "body": "Yellow",
+      "created_at": 1797680889
     },
     {
-      "id": 10,
-      "body": "Glasses are really versatile. First, you can have glasses-wearing girls take them off and suddenly become beautiful, or have girls wearing glasses flashing those cute grins, or have girls stealing the protagonist's glasses and putting them on like, \"Haha, got your glasses!\" That'",
-      "created_at": 1797662892
+      "id": 64,
+      "body": "You suck ass",
+      "created_at": 1797680948
     },
     {
-      "id": 11,
-      "body": "https://youtu.be/qU1vQFCL0AQ",
-      "created_at": 1797663285
+      "id": 65,
+      "body": "Yooo hello",
+      "created_at": 1797688044
     },
     {
-      "id": 12,
-      "body": "CURSE OF RA 𓀀 𓀁 𓀂 𓀃 𓀄 𓀅 𓀆 𓀇 𓀈 𓀉 𓀊 𓀋 𓀌 𓀍 𓀎 𓀏 𓀐 𓀑 𓀒 𓀓 𓀔 𓀕 𓀖 𓀗 𓀘 𓀙 𓀚 𓀛 𓀜 𓀝 𓀞 𓀟 𓀠 𓀡 𓀢 𓀣 𓀤 𓀥 𓀦 𓀧 𓀨 𓀩 𓀪 𓀫 𓀬 𓀭 𓀮 𓀯 𓀰 𓀱 𓀲 𓀳 𓀴 𓀵 𓀶 𓀷 𓀸 𓀹 𓀺 𓀻 𓀼 𓀽 𓀾 𓀿 𓁀 𓁁 𓁂 𓁃 𓁄 𓁅 𓁆 𓁇 𓁈 𓁉 𓁊 𓁋 𓁌 𓁍 𓁎 𓁏 𓁐 𓁑 𓀄 𓀅 𓀆",
-      "created_at": 1797663441
+      "id": 66,
+      "body": "Beep beep",
+      "created_at": 1797688784,
+      "hidden": true
     },
     {
-      "id": 13,
-      "body": "systemctl restart gdm",
-      "created_at": 1797663553
+      "id": 67,
+      "body": "Testing",
+      "created_at": 1797691273,
+      "hidden": true
     },
     {
-      "id": 14,
-      "body": "systemd-analyze cat-config systemd/logind.conf | grep -nE 'IdleAction|IdleActionSec|\\.conf'",
-      "created_at": 1797663557
+      "id": 68,
+      "body": "Yello",
+      "created_at": 1797691887
     },
     {
-      "id": 15,
-      "body": "agent process isolation is not supported on this platform",
-      "created_at": 1797663578
+      "id": 69,
+      "body": "@Lucky",
+      "created_at": 1797691904,
+      "hidden": true
     },
     {
-      "id": 16,
-      "body": "Zǎoshang hǎo zhōngguó xiànzài wǒ yǒu BING CHILLING 🥶🍦 wǒ hěn xǐhuān BING CHILLING 🥶🍦 dànshì sùdù yǔ jīqíng 9 bǐ BING CHILLING 🥶🍦 sùdù yǔ jīqíng sùdù yǔ jīqíng 9 wǒ zuì xǐhuān suǒyǐ…xiànzài shì yīnyuè shíjiān zhǔnbèi 1 2 3 liǎng gè lǐbài yǐhòu sùdù yǔ jīqíng 9 ×3 bùyào wàngj",
-      "created_at": 1797663587
+      "id": 70,
+      "body": "P maen",
+      "created_at": 1797691938,
+      "hidden": true
     },
     {
-      "id": 17,
-      "body": "Glasses are really versatile. First, you can have glasses-wearing girls take them off and suddenly become beautiful, or have girls wearing glasses flashing those cute grins, or have girls stealing the protagonist's glasses and putting them on like, \"Haha, got your glasses!\" That'",
-      "created_at": 1797664269
+      "id": 71,
+      "body": "@LLLLUCKY",
+      "created_at": 1797691974,
+      "hidden": true
     },
     {
-      "id": 18,
-      "body": "Goo goo gaagaa",
-      "created_at": 1797664282
+      "id": 72,
+      "body": "Suppp",
+      "created_at": 1797692238
     },
     {
-      "id": 19,
-      "body": "dbus-send --session --type=method_call --dest=org.gnome.ScreenSaver \\\n  /org/gnome/ScreenSaver org.gnome.ScreenSaver.SetActive boolean:true",
-      "created_at": 1797664302
+      "id": 73,
+      "body": "Testing",
+      "created_at": 1797692257
+    },
+    {
+      "id": 74,
+      "body": "WOOOOHOOOOOOOOO",
+      "created_at": 1797692269,
+      "hidden": true
+    },
+    {
+      "id": 75,
+      "body": "YOOOOOOOOOOOOOOOOOOOOOOW",
+      "created_at": 1797693143,
+      "hidden": true
+    },
+    {
+      "id": 76,
+      "body": "TTTTTTTTTT",
+      "created_at": 1797693155
     }
-  ]
+  ],
+  "owners": {
+    "80020a8516b92efbe579a3b53f5a35cefad92b57d4ae10de14a9d05ff8ca74d0": [
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76
+    ]
+  }
 }
