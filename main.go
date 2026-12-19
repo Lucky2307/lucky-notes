@@ -3,7 +3,7 @@
 // One process, two listeners:
 //
 //	8080 (public)   GET /            drop form
-//	                POST /send       save + push
+//	                POST /send       save + push (JSON when Accept: application/json)
 //	8081 (display)  GET /            black kiosk page
 //	                GET /api/feed    server-sent events
 //	                POST /api/admin/{blackout,hide,clear}   (loopback only)
@@ -33,8 +33,16 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed web/*.html web/matter.min.js
+//go:embed web/*.html web/matter.min.js web/fonts/*.woff2
 var webFS embed.FS
+
+// Fonts are embedded and served by explicit name so the public listener never
+// exposes the display page or other assets, only the font files it needs.
+var fontFiles = map[string]string{
+	"caveat-latin.woff2":          "web/fonts/caveat-latin.woff2",
+	"fraunces-latin.woff2":        "web/fonts/fraunces-latin.woff2",
+	"instrument-sans-latin.woff2": "web/fonts/instrument-sans-latin.woff2",
+}
 
 const (
 	maxMessages = 200
@@ -266,17 +274,32 @@ type App struct {
 
 type dropData struct {
 	MaxLen int
-	Sent   bool
 	Error  string
 	Body   string
 }
 
+type sendResult struct {
+	OK    bool   `json:"ok"`
+	ID    int64  `json:"id,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+func wantsJSON(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "application/json")
+}
+
+func writeJSON(w http.ResponseWriter, code int, v interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("encode json: %v", err)
+	}
+}
+
 func (a *App) handleDrop(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	a.renderDrop(w, http.StatusOK, dropData{
-		MaxLen: maxLen,
-		Sent:   r.URL.Query().Get("sent") == "1",
-	})
+	a.renderDrop(w, http.StatusOK, dropData{MaxLen: maxLen})
 }
 
 func (a *App) renderDrop(w http.ResponseWriter, code int, data dropData) {
@@ -289,39 +312,42 @@ func (a *App) renderDrop(w http.ResponseWriter, code int, data dropData) {
 
 func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	if err := r.ParseForm(); err != nil {
-		a.renderDrop(w, http.StatusBadRequest, dropData{
+	jsonReply := wantsJSON(r)
+	var body string
+	fail := func(code int, msg string) {
+		if jsonReply {
+			writeJSON(w, code, sendResult{Error: msg})
+			return
+		}
+		a.renderDrop(w, code, dropData{
 			MaxLen: maxLen,
-			Error:  "That didn't fit.",
+			Error:  msg,
+			Body:   body,
 		})
+	}
+
+	if err := r.ParseForm(); err != nil {
+		fail(http.StatusBadRequest, "That didn't fit.")
 		return
 	}
 
-	body := r.FormValue("body")
+	body = r.FormValue("body")
 	m, err := a.store.Add(body)
 	switch {
 	case errors.Is(err, errEmpty):
-		a.renderDrop(w, http.StatusBadRequest, dropData{
-			MaxLen: maxLen,
-			Error:  "Say something first.",
-			Body:   body,
-		})
+		fail(http.StatusBadRequest, "Say something first.")
 	case errors.Is(err, errTooLong):
-		a.renderDrop(w, http.StatusBadRequest, dropData{
-			MaxLen: maxLen,
-			Error:  fmt.Sprintf("Keep it under %d characters.", maxLen),
-			Body:   body,
-		})
+		fail(http.StatusBadRequest, fmt.Sprintf("Keep it under %d characters.", maxLen))
 	case err != nil:
 		log.Printf("save: %v", err)
-		a.renderDrop(w, http.StatusInternalServerError, dropData{
-			MaxLen: maxLen,
-			Error:  "Couldn't save that. Try again.",
-			Body:   body,
-		})
+		fail(http.StatusInternalServerError, "Couldn't save that. Try again.")
 	default:
 		a.hub.Broadcast(event{name: "message", data: m, id: m.ID})
-		http.Redirect(w, r, "/?sent=1", http.StatusSeeOther)
+		if jsonReply {
+			writeJSON(w, http.StatusOK, sendResult{OK: true, ID: m.ID})
+			return
+		}
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 	}
 }
 
@@ -343,6 +369,30 @@ func (a *App) handleMatter(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(raw)
+}
+
+// handleFont serves a vendored webfont (OFL). Only an allowlist is reachable;
+// there is no directory listing on either listener.
+func (a *App) handleFont(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/fonts/")
+	path, ok := fontFiles[name]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	raw, err := webFS.ReadFile(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "font/woff2")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
 	_, _ = w.Write(raw)
 }
 
@@ -517,6 +567,7 @@ func runServe() error {
 		}
 		app.handleDrop(w, r)
 	})
+	pub.HandleFunc("/fonts/", app.handleFont)
 	pub.HandleFunc("/send", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
@@ -537,6 +588,7 @@ func runServe() error {
 	disp.HandleFunc("/api/feed", app.handleFeed)
 	disp.HandleFunc("/api/messages", app.handleMessages)
 	disp.HandleFunc("/matter.min.js", app.handleMatter)
+	disp.HandleFunc("/fonts/", app.handleFont)
 	disp.HandleFunc("/api/admin/blackout", app.handleBlackout)
 	disp.HandleFunc("/api/admin/hide", app.handleHide)
 	disp.HandleFunc("/api/admin/clear", app.handleClear)

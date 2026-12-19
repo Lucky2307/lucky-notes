@@ -145,6 +145,36 @@ would add a dependency for a direction you don't need — only server → displa
 The display (`/`), feed (`/api/feed`) and history (`/api/messages`) live on port 8081,
 bound to loopback and never referenced by cloudflared. That's how "don't expose the
 display or wall" is enforced: they aren't on the public listener at all.
+Both listeners serve three self-hosted OFL webfonts (`/fonts/caveat-latin.woff2`,
+`/fonts/fraunces-latin.woff2`, `/fonts/instrument-sans-latin.woff2`) through an explicit
+allowlist; nothing else under `web/fonts/` is reachable. `POST /send` returns JSON when
+`Accept: application/json` (the browser form uses this) and still redirects to `/` as a
+no-JS fallback.
+
+### Look — paper & ink on an ink-wash night sky
+
+The display is **pure black** with a sparse star field: 84 deterministic stars that pop
+on and off at their own random rhythms (five uneven on/off patterns, random durations
+and negative delays) and 5 occasional long, fast falling stars that sweep **down-left**:
+each star appears at a point, its head streaks down the path and flares bright just
+before vanishing, while its trail stretches from the appearance point to meet it; the
+full tail then stays in place and phases out on its own (pure CSS compositor
+animations, paused during blackout and reduced to a still star field with no falling
+stars under `prefers-reduced-motion`). Notes are
+**slightly translucent cream paper tiles** about **20% smaller** than the first pass so
+more fit on screen, with irregular hand-cut corners, faint diagonal colored-pencil
+hatching, a small hand-drawn swash under the text, paper-grain shading, soft shadow,
+**Caveat** dark-ink handwriting and one deep colored-pencil accent per note (amber,
+sage, dusty rose, periwinkle, terracotta) picked deterministically from the message id
+so colours survive a reload. Landing plays a brief accent ring and glow; evicted or
+hidden notes fade out with a slight blur. The display waits for Caveat to load (1.8 s
+fallback) before replaying history, so the 3:2 box measurements use the real glyphs.
+The drop form is a cream paper composer card on a warm near-black desk backdrop
+(`#050505` with a low amber radial falloff and grain), with a Fraunces headline,
+**Instrument Sans** UI text and amber accents. Sending posts in the background with no
+reload and no query flag; a small 3:2 tile confirmation slides into the flow above the
+card and collapses away after ~4.2 s, while validation errors appear inline in the hint
+line. Decorative motion and transitions are disabled under `prefers-reduced-motion`.
 
 ### The pile — Animal Stack physics
 
@@ -155,11 +185,32 @@ measuring the real wrapped height and picking the width whose width:height ratio
 closest to 1.5 (binary search, since line count only steps down as width grows) —
 words never split, the width stays ≤ 78vw, and short notes widen slightly to hit 3:2.
 It falls under gravity, bounces (restitution 0.12), tips if its side catches another
-note, and settles with friction. Floor + left/right walls keep notes on screen.
+note, and settles with friction. Floor + left/right walls keep notes on screen (walls
+sit in a collision category the cursor cannot pick). A hidden hard ceiling sits 60% of
+the screen height above the top edge (`ROOF_GAP`), checked after every physics step: any
+note crossing it is moved back to the limit with its upward speed turned into a small
+downward bounce, so hard throws or drags far above the display always come straight
+back and even the tallest note stays fully out of sight at the limit.
+Notes can be grabbed and moved directly with the cursor — or touch on the Deck — via
+Matter's own `MouseConstraint` (spring stiffness 0.2; cursor switches `grab` →
+`grabbing`, grabbed note lifts above the pile). The render loop wakes on press and runs
+while a note is held, queued drops wait for the drag to end, and a released note falls
+and settles under gravity. Holding a note still deletes it: after **1 s** of stillness
+the tile trembles and swells ~7% (`.holding`), and after **2 s** it plays an implosion
+collapse (`.imploding`, ~0.38 s), leaves the physics pile at once, and is hidden in the
+store through `POST /api/admin/hide` so it stays gone after reload; moving more than
+10 px or releasing early cancels the gesture for that press. Swell and implosion are
+composed into the note's translate/rotate transform (scale appended around its own
+centre, `--base-transform` frozen for the collapse), so both happen strictly in place.
+After an implosion the
+mouse constraint ignores regrabs until the next fresh press.
 
-The drop column is **random per message** (`seeded(id)` → deterministic x within
-`SIDE_MARGIN` of the walls, plus a ±3.4° starting tilt), so a reload replays the same
-columns. One note falls at a time; the next starts when the current one sleeps.
+The drop half is chosen from the **occupied note area per half** (`sideLoads()`): the
+next note drops on the emptier side (a seeded coin flip breaks a tie), and inside that
+half its column comes from `seeded(id)`, with a ±3.4° starting tilt. Everything is
+deterministic, so a reload replays the same columns and pile. One note falls at a time;
+the next starts when the current one sleeps, after the pile has settled enough to read
+the new loads.
 
 Pile cap: when any note rises above **6% from the top** (`CEILING_FRACTION`) — the
 screen is full — the **older half** of the pile fades out at once and the newer half

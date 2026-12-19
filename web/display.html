@@ -7,52 +7,282 @@
 <meta name="robots" content="noindex, nofollow">
 <title>deck</title>
 <style>
+  @font-face {
+    font-family: "Caveat";
+    src: url("/fonts/caveat-latin.woff2") format("woff2");
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  :root {
+    --bg: #000;
+    --ink: #241b13;
+    --paper-hi: rgba(251, 245, 232, .9);
+    --paper: rgba(243, 234, 216, .9);
+    --paper-lo: rgba(234, 223, 202, .9);
+    --star: 255, 243, 218;
+  }
   html, body {
     margin: 0;
     height: 100%;
     overflow: hidden;
-    background: #000;
-    cursor: none;
+    background: var(--bg);
+    cursor: default;
+    -webkit-user-select: none;
+    user-select: none;
   }
+
+  /* Pure black sky behind the pile. Stars pop on and off at their own random
+     rhythms; a few long falling stars sweep down-left. Hidden with the notes
+     during blackout. */
+  #sky {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: #000;
+    transition: opacity 400ms ease;
+  }
+  .star, .shoot {
+    position: absolute;
+    display: block;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .star {
+    background: radial-gradient(circle, rgb(var(--star)) 0%, rgba(var(--star), .7) 45%, rgba(var(--star), 0) 100%);
+    opacity: 0;
+    animation: star-a 6s linear infinite;
+    will-change: opacity;
+  }
+  /* Five uneven on/off patterns; with random per-star durations and negative
+     delays the field never falls into a visible rhythm. */
+  @keyframes star-a {
+    0%, 9.9% { opacity: 0; }
+    10%, 45% { opacity: var(--hi, .8); }
+    45.1%, 100% { opacity: 0; }
+  }
+  @keyframes star-b {
+    0%, 34.9% { opacity: 0; }
+    35%, 72% { opacity: var(--hi, .8); }
+    72.1%, 100% { opacity: 0; }
+  }
+  @keyframes star-c {
+    0%, 3.9% { opacity: 0; }
+    4%, 18% { opacity: var(--hi, .8); }
+    18.1%, 63.9% { opacity: 0; }
+    64%, 80% { opacity: var(--hi, .8); }
+    80.1%, 100% { opacity: 0; }
+  }
+  @keyframes star-d {
+    0%, 54.9% { opacity: 0; }
+    55%, 95% { opacity: var(--hi, .8); }
+    95.1%, 100% { opacity: 0; }
+  }
+  @keyframes star-e {
+    0%, 21.9% { opacity: 0; }
+    22%, 38% { opacity: var(--hi, .8); }
+    38.1%, 84.9% { opacity: 0; }
+    85%, 93% { opacity: var(--hi, .8); }
+    93.1%, 100% { opacity: 0; }
+  }
+  /* The falling star is a zero-size pivot at the point where it appears.
+     Its head shoots down-left, flares and vanishes in motion, while its long
+     trail is drawn from that origin point; the finished tail then stays in
+     place and fades out on its own. */
+  .shoot {
+    --len: 280px;
+    width: 0;
+    height: 0;
+    transform: rotate(-32deg);
+  }
+  .shoot::before,
+  .shoot::after {
+    content: "";
+    position: absolute;
+    display: block;
+    pointer-events: none;
+    animation-duration: var(--shoot-dur, 14s);
+    animation-delay: var(--shoot-delay, 0s);
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+    opacity: 0;
+  }
+  .shoot::before {
+    top: -1.25px;
+    right: 0;
+    width: var(--len, 280px);
+    height: 2.5px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, rgba(255, 250, 238, 1) 0%, rgba(255, 244, 220, .96) 78%, rgba(255, 243, 218, .65) 92%, rgba(255, 243, 218, 0) 100%);
+    animation-name: shoot-trail;
+    will-change: opacity, clip-path;
+  }
+  .shoot::after {
+    left: -1.5px;
+    top: -1.5px;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: #fffaf0;
+    box-shadow: 0 0 8px 2px rgba(255, 242, 214, .85);
+    animation-name: shoot-head;
+    will-change: transform, opacity;
+  }
+  /* Head: appears at the pivot, streaks down the full length, flares bright
+     just before the far end and vanishes in motion. */
+  @keyframes shoot-head {
+    0%, 81.9% { opacity: 0; transform: translate3d(0, 0, 0) scale(1); box-shadow: 0 0 8px 2px rgba(255, 242, 214, .85); }
+    82% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); box-shadow: 0 0 8px 2px rgba(255, 242, 214, .85); }
+    86.2% { opacity: 1; transform: translate3d(calc(var(--len, 280px) * -0.84), 0, 0) scale(1); box-shadow: 0 0 8px 2px rgba(255, 242, 214, .85); }
+    86.8% { opacity: 1; transform: translate3d(calc(var(--len, 280px) * -0.96), 0, 0) scale(2.8); box-shadow: 0 0 18px 7px rgba(255, 249, 232, .98); }
+    87.3%, 100% { opacity: 0; transform: translate3d(calc(var(--len, 280px) * -1), 0, 0) scale(1.2); box-shadow: 0 0 12px 3px rgba(255, 242, 214, 0); }
+  }
+  /* Trail: starts at the appearance point and stretches to meet the fast
+     head. Once the head is gone the whole tail stays put and simply phases
+     out in place — no retracting or following the head. */
+  @keyframes shoot-trail {
+    0%, 81.9% { opacity: 0; clip-path: inset(0 0 0 100%); }
+    82% { opacity: 1; clip-path: inset(0 0 0 100%); }
+    87% { opacity: 1; clip-path: inset(0 0 0 0); }
+    94% { opacity: 0; clip-path: inset(0 0 0 0); }
+    95%, 100% { opacity: 0; clip-path: inset(0 0 0 0); }
+  }
+  body.curtain #sky { opacity: 0; }
+  body.curtain .star, body.curtain .shoot { animation-play-state: paused; }
 
   #stage {
     position: fixed;
     inset: 0;
+    z-index: 1;
+    touch-action: none;
     transition: opacity 400ms ease;
   }
   body.curtain #stage { opacity: 0; }
 
-  /* Each note is a solid box in the physics world, shrink-wrapped to a
-     roughly 3:2 block. JS sets font-size and width; the transform comes
-     from the rigid body. */
+  /* Each note is a 3:2 paper tile in the physics world. JS sets font-size,
+     tile width and the accent color; the transform comes from the rigid
+     body. Text is dark ink with a colored-pencil accent; the paper is
+     slightly translucent so stars can drift behind it. */
   .note {
+    --accent-rgb: 176, 106, 38;
     position: absolute;
     top: 0;
     left: 0;
-    padding: 8px 6px;
+    padding: 12px 16px;
     box-sizing: border-box;
-    will-change: transform;
-    transition: opacity 420ms ease;
-    white-space: pre-wrap;
-    color: #f2efe9;
-    font: 400 66.56px/1.28 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    letter-spacing: -0.01em;
+    border: 1px solid rgba(var(--accent-rgb), .55);
+    border-radius: 15px 11px 14px 12px / 12px 15px 10px 14px;
+    background:
+      repeating-linear-gradient(118deg, rgba(var(--accent-rgb), .10) 0 1px, transparent 1px 9px),
+      linear-gradient(180deg, rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 34%),
+      linear-gradient(180deg, rgba(var(--accent-rgb), .06), rgba(var(--accent-rgb), 0) 46%),
+      linear-gradient(180deg, var(--paper-hi), var(--paper) 58%, var(--paper-lo));
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 251, 240, .45),
+      inset 0 0 18px rgba(122, 94, 58, .09),
+      0 9px 22px rgba(2, 4, 10, .55);
+    color: var(--ink);
+    font-family: "Caveat", "Segoe Print", "Bradley Hand", cursive;
+    font-weight: 600;
+    font-size: 57.6px;
+    line-height: 1.1;
+    letter-spacing: 0;
     text-align: center;
+    white-space: pre-wrap;
+    -webkit-font-smoothing: antialiased;
+    cursor: grab;
+    will-change: transform;
+    transition: opacity 420ms ease, filter 420ms ease, box-shadow 320ms ease, border-color 320ms ease;
   }
-  .note.gone { opacity: 0; }
+  .note.dragging {
+    z-index: 2;
+    cursor: grabbing;
+  }
+  body.dragging, body.dragging .note { cursor: grabbing; }
+  .note::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border: 2px solid rgba(var(--accent-rgb), .85);
+    border-radius: inherit;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .note.landed {
+    border-color: rgba(var(--accent-rgb), .95);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 251, 240, .45),
+      0 0 0 2px rgba(var(--accent-rgb), .5),
+      0 0 30px rgba(var(--accent-rgb), .38),
+      0 9px 22px rgba(2, 4, 10, .55);
+  }
+  .note.landed::after { animation: landRing 560ms cubic-bezier(.2, .7, .2, 1) forwards; }
+  @keyframes landRing {
+    0% { opacity: .8; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1.09); }
+  }
+  .note.gone { opacity: 0; filter: blur(2px) brightness(1.4); }
+
+  /* Hold-to-delete warning: the swell and tremble are composed into the
+     note's inline transform by render(), so they stay centred on the note
+     (the physics transform already carries its position and rotation).
+     .holding marks the warning phase. */
+  /* Letting go of the hold: 2s reached, the note collapses in on itself.
+     Keyframes append the scale to --base-transform (set by implodeNote), so
+     the collapse happens at the note's exact spot instead of moving. */
+  .note.imploding {
+    pointer-events: none;
+    animation: noteImplode 380ms cubic-bezier(.45, 0, .75, .25) forwards;
+  }
+  .note.imploding::after {
+    animation: implodeRing 380ms ease-in forwards;
+  }
+  @keyframes noteImplode {
+    0% { transform: var(--base-transform, translate(0px, 0px)) scale(1.07); opacity: 1; filter: brightness(1); }
+    22% { transform: var(--base-transform, translate(0px, 0px)) scale(1.13); opacity: 1; filter: brightness(1.35); }
+    55% { transform: var(--base-transform, translate(0px, 0px)) scale(0.5); opacity: .92; filter: brightness(1.6); }
+    100% { transform: var(--base-transform, translate(0px, 0px)) scale(0.02); opacity: 0; filter: brightness(2.4) blur(3px); }
+  }
+  @keyframes implodeRing {
+    0% { opacity: .85; transform: scale(1.02); }
+    35% { opacity: .7; transform: scale(1.08); }
+    100% { opacity: 0; transform: scale(.2); }
+  }
 
   .note p {
     margin: 0;
     white-space: inherit;
     overflow-wrap: anywhere;
   }
+  /* A little hand-drawn swash under the text, tinted with the note's pencil
+     accent. Sizing measures it as part of the tile, so the 3:2 search still
+     includes the flourish. */
+  .note p::after {
+    content: "";
+    display: block;
+    width: 0.92em;
+    height: 0.15em;
+    margin: 0.1em auto 0;
+    opacity: .62;
+    background-color: rgb(var(--accent-rgb));
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 8' preserveAspectRatio='none'%3E%3Cpath d='M2 5 C 10 1, 16 7, 25 4 S 40 2, 47 5 S 58 6, 62 2' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 8' preserveAspectRatio='none'%3E%3Cpath d='M2 5 C 10 1, 16 7, 25 4 S 40 2, 47 5 S 58 6, 62 2' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  }
 
   @media (prefers-reduced-motion: reduce) {
-    .note, #stage { transition: none; }
+    .note, #stage, #sky { transition: none; }
+    .note::after { display: none; }
+    .note.imploding { animation: none; opacity: 0; }
+    .star { animation: none; opacity: var(--hi, .8); }
+    .shoot { display: none; }
   }
 </style>
 </head>
 <body>
+<div id="sky" aria-hidden="true"></div>
 <div id="stage"></div>
 
 <script src="/matter.min.js"></script>
@@ -64,7 +294,7 @@
     var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     var M = window.Matter;
-    var Engine = M.Engine, Composite = M.Composite, Bodies = M.Bodies, Sleeping = M.Sleeping;
+    var Engine = M.Engine, Composite = M.Composite, Bodies = M.Bodies, Body = M.Body, Sleeping = M.Sleeping;
 
     // ---- tuning ------------------------------------------------------------
     var STEP = 1000 / 60;
@@ -72,14 +302,20 @@
     var FLOOR_FRACTION = 0.045;   // margin under the resting notes
     var CEILING_FRACTION = 0.06;  // the pile may fill the screen; when a note rises above this it counts as full
     var SIDE_MARGIN = 14;         // how close a note's edge may drop to a wall
+    var CENTER_GUTTER = 12;       // keep chosen drop columns off the exact middle line
     var DROP_MARGIN = 36;         // starts this far above the top edge
     var MAX_WAIT = 5000;          // ms before a drop is considered done
     var HISTORY_LIMIT = 40;       // most messages asked from /api/messages
     var REST_LIMIT = 260;         // simulation steps per note when rebuilding
-    var PAD_X = 12;               // must match .note horizontal padding (6px * 2)
+    var PAD_X = 34;               // horizontal padding (16px * 2) + borders (1px * 2)
+    var HOLD_WARN = 1000;         // ms of holding still before a note starts trembling
+    var HOLD_DELETE = 2000;       // ms of holding still before it implodes
+    var HOLD_SLOP = 10;           // px the pointer may drift and still count as held
+    var IMPLODE_MS = 400;         // ms the implosion animation runs before DOM removal
 
     var vw = window.innerWidth;
     var vh = window.innerHeight;
+    var ROOF_GAP = Math.max(240, Math.round(vh * 0.6)); // hidden hard ceiling above the screen
 
     function floorY() { return vh * (1 - FLOOR_FRACTION); }
     function ceilingY() { return vh * CEILING_FRACTION; }
@@ -89,13 +325,32 @@
     var world = engine.world;
 
     (function buildWalls() {
-      var wall = { isStatic: true, friction: 0.9, frictionStatic: 1, restitution: 0 };
+      // Walls use a filter the cursor cannot pick (see the mouse constraint
+      // below) so only notes are draggable. The roof limit above the screen
+      // is enforced by clampRoof() after every physics step.
+      var wall = {
+        isStatic: true,
+        friction: 0.9,
+        frictionStatic: 1,
+        restitution: 0,
+        collisionFilter: { category: 1, mask: 1, group: 0 },
+      };
       Composite.add(world, [
         Bodies.rectangle(vw / 2, floorY() + 60, vw + 2000, 120, wall),  // floor
         Bodies.rectangle(-60, vh / 2, 120, vh * 6, wall),               // left wall
         Bodies.rectangle(vw + 60, vh / 2, 120, vh * 6, wall),           // right wall
       ]);
     })();
+
+    // Drag notes around with the cursor (and touch on the Deck) using Matter's
+    // own MouseConstraint: a spring from the pointer to the grabbed point.
+    var mouse = M.Mouse.create(stage);
+    var mouseConstraint = M.MouseConstraint.create(engine, {
+      mouse: mouse,
+      collisionFilter: { category: 2, mask: 1, group: 0 },
+      constraint: { stiffness: 0.2 },
+    });
+    Composite.add(world, mouseConstraint);
 
     // ---- state ---------------------------------------------------------------
     var notes = [];       // placed notes, oldest first: {id, body, el, w, h}
@@ -105,6 +360,9 @@
     var activeAt = 0;
     var activeEnd = 0;    // when the last drop finished
     var evicting = false; // pile is resettling after an eviction
+    var dragging = null;  // body currently held by the cursor
+    var hold = null;      // hold-to-delete progress: {note, body, x, y, held, warned}
+    var dragSuppressed = false; // ignore new grabs until the pointer is pressed again
     var blackout = false;
     var loading = false;
     var missed = [];      // messages that arrived while a history fetch was in flight
@@ -113,8 +371,8 @@
     var lastT = 0;
     var acc = 0;
 
-    // Deterministic per-message randomness: same message, same drop column
-    // and tilt on every reload.
+    // Deterministic per-message randomness: same message, same side tie-break,
+    // drop column and tilt on every reload.
     function seeded(id) {
       var t = (id * 2654435761) >>> 0;
       return function () {
@@ -125,25 +383,99 @@
       };
     }
 
+    // Colored-pencil accents, deep enough to read as ink on cream paper and
+    // vivid enough for edge glows on the dark sky. Assigned deterministically
+    // from the message id so a note keeps its color across reloads. Values are
+    // "r, g, b" for CSS vars.
+    var ACCENTS = [
+      '176, 106, 38', // amber pencil
+      '96, 128, 84',  // sage pencil
+      '176, 92, 104', // dusty rose pencil
+      '84, 102, 158', // periwinkle pencil
+      '176, 88, 52',  // terracotta pencil
+    ];
+    function accentFor(id) {
+      var r = seeded((Math.imul(id, 31) + 17) >>> 0)();
+      return ACCENTS[Math.floor(r * ACCENTS.length) % ACCENTS.length];
+    }
+
+    // ---- sky ---------------------------------------------------------------
+
+    // A deterministic scatter of stars that pop on and off at their own
+    // rhythms, plus periodic long, fast falling stars sweeping down-left: the
+    // head flares and vanishes in motion while the trail grows from the
+    // appearance point, stays put, and phases out on its own. Pure CSS
+    // animation, so it runs on the compositor while the physics loop sleeps;
+    // reduced-motion shows a still star field without falling stars.
+    function buildSky() {
+      var sky = document.getElementById('sky');
+      if (!sky) return;
+      var rnd = seeded(0x5C1E57);
+      var frag = document.createDocumentFragment();
+      var patterns = ['star-a', 'star-b', 'star-c', 'star-d', 'star-e'];
+      var i, el, size, dur;
+
+      for (i = 0; i < 84; i++) {
+        el = document.createElement('i');
+        el.className = 'star';
+        size = 1.1 + rnd() * 2;
+        dur = 3.5 + rnd() * 8.5;
+        el.style.left = (rnd() * 100).toFixed(2) + '%';
+        el.style.top = (rnd() * 100).toFixed(2) + '%';
+        el.style.width = size.toFixed(2) + 'px';
+        el.style.height = size.toFixed(2) + 'px';
+        el.style.setProperty('--hi', (0.6 + rnd() * 0.38).toFixed(2));
+        if (size > 2.4) el.style.boxShadow = '0 0 5px 1px rgba(255, 243, 218, .55)';
+        el.style.animationName = patterns[Math.floor(rnd() * patterns.length) % patterns.length];
+        el.style.animationDuration = dur.toFixed(2) + 's';
+        el.style.animationDelay = (-rnd() * dur).toFixed(2) + 's';
+        frag.appendChild(el);
+      }
+
+      var vw = window.innerWidth, vh = window.innerHeight;
+      for (i = 0; i < 5; i++) {
+        el = document.createElement('i');
+        el.className = 'shoot';
+        dur = 8 + rnd() * 6;
+        // Longer streaks; position each origin so most of the down-left path
+        // stays on screen.
+        var len = Math.round(320 + rnd() * 220);
+        var dx = len * Math.cos(32 * Math.PI / 180);
+        var dy = len * Math.sin(32 * Math.PI / 180);
+        var xLo = dx + 20, xHi = vw - 20;
+        var yLo = 8, yHi = Math.max(yLo, Math.min(vh * 0.45, vh - 20 - dy));
+        el.style.left = (xHi > xLo ? xLo + rnd() * (xHi - xLo) : vw - 20).toFixed(0) + 'px';
+        el.style.top = (yHi > yLo ? yLo + rnd() * (yHi - yLo) : yLo).toFixed(0) + 'px';
+        el.style.setProperty('--len', len + 'px');
+        el.style.setProperty('--shoot-dur', dur.toFixed(2) + 's');
+        el.style.setProperty('--shoot-delay', (-rnd() * dur).toFixed(2) + 's');
+        frag.appendChild(el);
+      }
+      sky.appendChild(frag);
+    }
+    buildSky();
+
     // ---- sizing --------------------------------------------------------------
 
     var ASPECT = 1.5; // target box width : height (3:2, landscape)
 
-    // Aim for a 3:2 block whose height is at most H. For n chars at font size
-    // f: natural width ~ 0.55*f*n, line height ~ 1.28*f, so the text area is
-    // ~ 0.704*f*f*n. A 3:2 box of height h has area ASPECT*h*h, which gives
-    // f = h * sqrt(ASPECT / (0.704*n)).
+    // Aim for a 3:2 block whose height is at most H, now about 20% smaller
+    // than the old serif tiles so more notes fit on the screen. For n chars at
+    // font size f in Caveat: natural width ~ 0.42*f*n, line height ~ 1.14*f,
+    // so the text area is ~ 0.48*f*f*n. A 3:2 box of height h has area
+    // ASPECT*h*h, which gives f = h * sqrt(ASPECT / (0.48*n)).
     function fontFor(n) {
-      var h = Math.min(vw * 0.62 / ASPECT, vh * 0.56);
-      var f = h * Math.sqrt(ASPECT / (0.704 * Math.max(n, 1)));
-      var maxF = Math.min(vw * 0.052, 72); // same ceiling the old clamp had at 1280px
-      var minF = 22;
+      var h = Math.min(vw * 0.52 / ASPECT, vh * 0.46);
+      var f = h * Math.sqrt(ASPECT / (0.48 * Math.max(n, 1)));
+      var maxF = Math.min(vw * 0.045, 58);
+      var minF = 20;
       return Math.max(minF, Math.min(maxF, f));
     }
 
     function makeNote(m) {
       var el = document.createElement('div');
       el.className = 'note';
+      el.style.setProperty('--accent-rgb', accentFor(m.id));
 
       var p = document.createElement('p');
       p.textContent = m.body;
@@ -206,25 +538,83 @@
       return { el: el, w: r.width, h: r.height };
     }
 
+    // Compose a note's inline transform. Scale comes after translate/rotate
+    // so it expands or implodes around the note's own centre; jitter is a
+    // tiny offset added to the screen-space translation.
+    function transformFor(n, jx, jy, angleJitter, scale) {
+      var b = n.body;
+      return 'translate(' + (b.position.x - n.w / 2 + (jx || 0)).toFixed(2) + 'px,' +
+        (b.position.y - n.h / 2 + (jy || 0)).toFixed(2) + 'px) rotate(' +
+        (b.angle + (angleJitter || 0)).toFixed(5) + 'rad)' +
+        (scale && scale !== 1 ? ' scale(' + scale.toFixed(4) + ')' : '');
+    }
+
     function render() {
       for (var i = 0; i < notes.length; i++) {
-        var n = notes[i], b = n.body;
-        n.el.style.transform =
-          'translate(' + (b.position.x - n.w / 2).toFixed(2) + 'px,' +
-          (b.position.y - n.h / 2).toFixed(2) + 'px) rotate(' + b.angle.toFixed(5) + 'rad)';
+        var n = notes[i];
+        if (!reduce && hold && hold.note === n && hold.warned) {
+          // Hold warning: swell a little while trembling in place, easing in
+          // over the first quarter second of the warning.
+          var wt = Math.max(0, hold.held - HOLD_WARN);
+          var grow = Math.min(1, wt / 240);
+          grow = 1 - Math.pow(1 - grow, 3);
+          var hs = hold.held;
+          var jx = (Math.sin(hs * 0.11) + 0.45 * Math.sin(hs * 0.29 + 1.7)) * 0.9 * grow;
+          var jy = (Math.cos(hs * 0.09 + 0.5) + 0.4 * Math.sin(hs * 0.23)) * 0.7 * grow;
+          var ja = Math.sin(hs * 0.13) * 0.008 * grow;
+          var sc = 1 + 0.07 * grow;
+          n.el.style.transform = transformFor(n, jx, jy, ja, sc);
+        } else {
+          n.el.style.transform = transformFor(n, 0, 0, 0, 1);
+        }
       }
     }
 
     // ---- physics -------------------------------------------------------------
+
+    // Occupied note area on the left and right halves of the screen. The next
+    // note drops on the emptier side, so the pile stays balanced over time.
+    function sideLoads() {
+      var half = vw / 2;
+      var left = 0, right = 0;
+      for (var i = 0; i < notes.length; i++) {
+        var b = notes[i].body.bounds;
+        var bh = Math.max(0, b.max.y - b.min.y);
+        var xl = Math.max(0, Math.min(b.max.x, half) - Math.max(b.min.x, 0));
+        var xr = Math.max(0, Math.min(b.max.x, vw) - Math.max(b.min.x, half));
+        left += xl * bh;
+        right += xr * bh;
+      }
+      return [left, right];
+    }
 
     function spawn(m) {
       var made = makeNote(m);
       var w = made.w, h = made.h;
       var rnd = seeded(m.id);
 
+      var half = vw / 2;
+      var loads = sideLoads();
+      var side; // 0 = left half, 1 = right half
+      if (loads[0] < loads[1] - 1) side = 0;
+      else if (loads[1] < loads[0] - 1) side = 1;
+      else side = rnd() < 0.5 ? 0 : 1; // equally empty: seeded coin flip
+
       var minX = SIDE_MARGIN + w / 2;
       var maxX = vw - SIDE_MARGIN - w / 2;
-      var x = maxX > minX ? minX + (maxX - minX) * rnd() : vw / 2;
+      var lo, hi;
+      if (side === 0) {
+        lo = minX;
+        hi = Math.min(maxX, half - CENTER_GUTTER);
+      } else {
+        lo = Math.max(minX, half + CENTER_GUTTER);
+        hi = maxX;
+      }
+      if (hi < lo) { // note wider than its half: fall back to the full width
+        lo = minX;
+        hi = maxX;
+      }
+      var x = hi > lo ? lo + (hi - lo) * rnd() : (lo + hi) / 2;
       var tilt = (rnd() * 2 - 1) * 0.06; // about ±3.4 degrees
 
       var body = Bodies.rectangle(x, -h / 2 - DROP_MARGIN, w, h, {
@@ -248,6 +638,145 @@
       for (var i = 0; i < notes.length; i++) Sleeping.set(notes[i].body, false);
     }
 
+    function noteFor(body) {
+      for (var i = 0; i < notes.length; i++) {
+        if (notes[i].body === body) return notes[i];
+      }
+      return null;
+    }
+
+    function clearHold() {
+      if (hold && hold.note && hold.note.el) hold.note.el.classList.remove('holding');
+      hold = null;
+    }
+
+    function releaseDrag() {
+      clearHold();
+      if (dragging) {
+        var n = noteFor(dragging);
+        if (n) n.el.classList.remove('dragging');
+      }
+      dragging = null;
+      document.body.classList.remove('dragging');
+      mouseConstraint.body = null;
+      mouseConstraint.constraint.bodyB = null;
+      mouseConstraint.constraint.pointB = null;
+      // The pointer is still down after a code-driven release (e.g. the note
+      // imploded while held); don't let the constraint grab another note until
+      // the next fresh press.
+      if (mouse.button === 0) dragSuppressed = true;
+    }
+
+    // Ask the loopback admin endpoint to hide the message, exactly like
+    // `deckpost hide <id>`: the store keeps it out of future history replays
+    // and any other open display gets the normal hide event.
+    function hideMessage(id) {
+      fetch('/api/admin/hide', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'id=' + encodeURIComponent(id),
+      }).catch(function () {});
+    }
+
+    // A note that has been held still for two seconds implodes: it leaves the
+    // physics world and the pile immediately, plays its collapse animation on
+    // its own, then disappears from the DOM and is hidden on the server.
+    function implodeNote(n) {
+      clearHold();
+      // Freeze the note's settled transform as the base for the collapse so
+      // the animation scales it around its own centre in place.
+      var base = transformFor(n, 0, 0, 0, 1);
+      n.el.style.transform = base;
+      n.el.style.setProperty('--base-transform', base);
+      var i = notes.indexOf(n);
+      if (i >= 0) notes.splice(i, 1);
+      if (active && active.id === n.id) {
+        active = null;
+        activeEnd = performance.now();
+      }
+      if (dragging === n.body) {
+        n.el.classList.remove('dragging');
+        releaseDrag();
+      }
+      Composite.remove(world, n.body);
+      n.el.classList.remove('holding');
+      wakeAll();
+      hideMessage(n.id);
+      if (reduce) {
+        n.el.remove();
+      } else {
+        n.el.classList.add('imploding');
+        setTimeout(function () {
+          if (n.el.parentNode) n.el.parentNode.removeChild(n.el);
+        }, IMPLODE_MS);
+      }
+      start();
+    }
+
+    M.Events.on(mouseConstraint, 'startdrag', function (ev) {
+      if (dragSuppressed) {
+        // Swallow the grab; the previous hold already removed its note.
+        mouseConstraint.body = null;
+        mouseConstraint.constraint.bodyB = null;
+        mouseConstraint.constraint.pointB = null;
+        return;
+      }
+      clearHold();
+      dragging = ev.body;
+      var n = noteFor(ev.body);
+      if (n) {
+        n.el.classList.add('dragging');
+        hold = {
+          note: n,
+          body: ev.body,
+          x: mouse.position.x,
+          y: mouse.position.y,
+          held: 0,
+          warned: false,
+        };
+      }
+      document.body.classList.add('dragging');
+      start();
+    });
+    M.Events.on(mouseConstraint, 'enddrag', function (ev) {
+      var n = noteFor(ev.body);
+      if (n) n.el.classList.remove('dragging');
+      clearHold();
+      dragging = null;
+      document.body.classList.remove('dragging');
+      wakeAll();
+      start();
+    });
+    // The render loop sleeps once the pile is still, so a press on the stage
+    // wakes it up; while the button is held the loop keeps running so the
+    // mouse constraint can process the drag even if the body was asleep. A
+    // fresh press also re-arms grabbing after an implosion swallowed one.
+    stage.addEventListener('mousedown', function () {
+      dragSuppressed = false;
+      start();
+    });
+    stage.addEventListener('touchstart', function () {
+      dragSuppressed = false;
+      start();
+    }, { passive: true });
+    // Fallback for a release that lands outside the stage (or gets lost on
+    // the way): clear the pointer button so the drag still ends on the next
+    // physics step. The normal path through Matter's stage listeners is
+    // unchanged.
+    function pointerReleased() {
+      if (mouse.button !== -1) mouse.button = -1;
+      start();
+    }
+    window.addEventListener('mouseup', pointerReleased);
+    window.addEventListener('touchend', pointerReleased);
+    window.addEventListener('touchcancel', pointerReleased);
+    window.addEventListener('blur', function () {
+      if (dragging) releaseDrag();
+      dragSuppressed = false;
+      mouse.button = -1;
+      start();
+    });
+
     function anyAwake() {
       var list = Composite.allBodies(world);
       for (var i = 0; i < list.length; i++) {
@@ -259,11 +788,35 @@
     function simulate(maxSteps) {
       for (var i = 0; i < maxSteps; i++) {
         Engine.update(engine, STEP);
+        clampRoof();
         if (!anyAwake()) break;
       }
     }
 
+    // Hidden hard ceiling above the screen: any note that crosses it (a fast
+    // upward throw or a drag far above the display) is pulled back down to the
+    // limit and its upward speed becomes a small downward bounce, so it can
+    // never sail away or take ages to come back. The gap is large enough that
+    // even the tallest note stays fully out of sight at the limit and below
+    // the spawn height.
+    function clampRoof() {
+      var limit = -ROOF_GAP;
+      for (var i = 0; i < notes.length; i++) {
+        var b = notes[i].body;
+        if (b.bounds.min.y >= limit) continue;
+        var v = Body.getVelocity(b);
+        Body.setPosition(b, { x: b.position.x, y: b.position.y + (limit - b.bounds.min.y) });
+        Sleeping.set(b, false);
+        Body.setVelocity(b, { x: v.x, y: Math.max(0, -v.y) * 0.12 });
+      }
+    }
+
     function removeNote(n, fade) {
+      if (hold && hold.note === n) clearHold();
+      if (dragging === n.body) {
+        n.el.classList.remove('dragging');
+        releaseDrag();
+      }
       Composite.remove(world, n.body);
       if (fade) {
         n.el.classList.add('gone');
@@ -281,6 +834,12 @@
       removeNote(n, true);
       wakeAll();
       start();
+    }
+
+    function flashLanded(n) {
+      if (!n || !n.el) return;
+      n.el.classList.add('landed');
+      setTimeout(function () { n.el.classList.remove('landed'); }, 620);
     }
 
     function overCeiling() {
@@ -324,7 +883,7 @@
     }
 
     function takeNext(now) {
-      if (active || evicting || blackout || !queue.length) return;
+      if (active || evicting || dragging || blackout || !queue.length) return;
       // Drop the next note only once the pile has come to rest (or after a
       // long wait, so a jittering body can never jam the queue).
       if (anyAwake() && now - activeEnd < 6000) return;
@@ -346,7 +905,6 @@
     }
 
     function tick(now) {
-      raf = 0;
       if (!lastT) lastT = now;
       var elapsed = Math.min(now - lastT, 100);
       lastT = now;
@@ -355,14 +913,42 @@
       var steps = 0;
       while (acc >= STEP && steps < 6) {
         Engine.update(engine, STEP);
+        clampRoof();
         acc -= STEP;
         steps++;
       }
       if (acc > STEP) acc = 0;
 
+      // Hold-to-delete: only a pointer that stays put counts as holding.
+      // Moving beyond the slop cancels the gesture for this drag; releasing
+      // before two seconds lets the note go untouched.
+      if (hold) {
+        if (dragging !== hold.body) {
+          clearHold();
+        } else {
+          var hdx = mouse.position.x - hold.x;
+          var hdy = mouse.position.y - hold.y;
+          if (hdx * hdx + hdy * hdy > HOLD_SLOP * HOLD_SLOP) {
+            clearHold();
+          } else {
+            hold.held += elapsed;
+            if (!hold.warned && hold.held >= HOLD_WARN) {
+              hold.warned = true;
+              if (!reduce) hold.note.el.classList.add('holding');
+            }
+            if (hold.held >= HOLD_DELETE) {
+              var doomed = hold.note;
+              implodeNote(doomed);
+            }
+          }
+        }
+      }
+
       if (active && (active.body.isSleeping || now - activeAt > MAX_WAIT)) {
+        var settled = active;
         active = null;
         activeEnd = now;
+        if (!reduce) flashLanded(settled);
       }
 
       // Full pile: clear the older half at once; the rest resettles.
@@ -375,9 +961,10 @@
       takeNext(now);
       render();
 
-      if (active || queue.length || evicting || anyAwake()) {
+      if (dragging || mouse.button === 0 || active || queue.length || evicting || anyAwake()) {
         raf = requestAnimationFrame(tick);
       } else {
+        raf = 0;
         lastT = 0;
         acc = 0;
       }
@@ -386,6 +973,7 @@
     // ---- history -------------------------------------------------------------
 
     function resetPile() {
+      if (dragging) releaseDrag();
       var list = Composite.allBodies(world);
       for (var i = 0; i < list.length; i++) {
         if (!list[i].isStatic) Composite.remove(world, list[i]);
@@ -444,67 +1032,69 @@
       start();
     }
 
-    var es = new EventSource('/api/feed');
+    function connectFeed() {
+      var es = new EventSource('/api/feed');
 
-    es.addEventListener('state', function (e) {
-      var s = JSON.parse(e.data);
-      var was = blackout;
-      blackout = !!s.blackout;
-      document.body.classList.toggle('curtain', blackout);
+      es.addEventListener('state', function (e) {
+        var s = JSON.parse(e.data);
+        var was = blackout;
+        blackout = !!s.blackout;
+        document.body.classList.toggle('curtain', blackout);
 
-      if (blackout && !was) {
-        queue = [];
-        if (active) {
+        if (blackout && !was) {
+          queue = [];
+          if (active) {
+            var a = active;
+            active = null;
+            dropNote(a);
+          }
+        }
+        if (was && !blackout) {
+          loadHistory();
+        }
+      });
+
+      es.addEventListener('message', function (e) {
+        onMessage(JSON.parse(e.data));
+      });
+
+      es.addEventListener('hide', function (e) {
+        var id = JSON.parse(e.data).id;
+
+        queue = queue.filter(function (m) { return m.id !== id; });
+
+        if (active && active.id === id) {
           var a = active;
           active = null;
           dropNote(a);
+          return;
         }
-      }
-      if (was && !blackout) {
-        loadHistory();
-      }
-    });
 
-    es.addEventListener('message', function (e) {
-      onMessage(JSON.parse(e.data));
-    });
+        for (var i = 0; i < notes.length; i++) {
+          if (notes[i].id !== id) continue;
+          dropNote(notes[i]);
+          return;
+        }
+      });
 
-    es.addEventListener('hide', function (e) {
-      var id = JSON.parse(e.data).id;
+      es.addEventListener('clear', function () {
+        queue = [];
+        evicting = false;
+        if (active) {
+          dropNote(active);
+          active = null;
+        }
+        for (var i = 0; i < notes.length; i++) removeNote(notes[i], true);
+        notes = [];
+        seen = {};
+      });
 
-      queue = queue.filter(function (m) { return m.id !== id; });
-
-      if (active && active.id === id) {
-        var a = active;
-        active = null;
-        dropNote(a);
-        return;
-      }
-
-      for (var i = 0; i < notes.length; i++) {
-        if (notes[i].id !== id) continue;
-        dropNote(notes[i]);
-        return;
-      }
-    });
-
-    es.addEventListener('clear', function () {
-      queue = [];
-      evicting = false;
-      if (active) {
-        dropNote(active);
-        active = null;
-      }
-      for (var i = 0; i < notes.length; i++) removeNote(notes[i], true);
-      notes = [];
-      seen = {};
-    });
-
-    es.onerror = function () {
-      if (es.readyState === EventSource.CLOSED) {
-        setTimeout(function () { location.reload(); }, 3000);
-      }
-    };
+      es.onerror = function () {
+        if (es.readyState === EventSource.CLOSED) {
+          setTimeout(function () { location.reload(); }, 3000);
+        }
+      };
+    }
 
     // Font sizes and box layout are computed in px, so a resize starts fresh.
     var resizeTimer = 0;
@@ -513,7 +1103,30 @@
       resizeTimer = setTimeout(function () { location.reload(); }, 300);
     });
 
-    loadHistory();
+    // Wait for the display face before measuring any note boxes, so the 3:2
+    // widths are computed with the real handwriting glyphs. Fall back after a short wait.
+    var booted = false;
+    function boot() {
+      if (booted) return;
+      booted = true;
+      connectFeed();
+      loadHistory();
+    }
+    if (document.fonts && document.fonts.load) {
+      var fontTimer = setTimeout(boot, 1800);
+      var fontLoad = null;
+      try {
+        fontLoad = document.fonts.load('600 56px "Caveat"', 'note');
+      } catch (e) {
+        fontLoad = null;
+      }
+      Promise.resolve(fontLoad)
+        .then(function () { return document.fonts.ready || Promise.resolve(); })
+        .then(function () { clearTimeout(fontTimer); boot(); },
+              function () { clearTimeout(fontTimer); boot(); });
+    } else {
+      boot();
+    }
   })();
 </script>
 </body>
