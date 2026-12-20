@@ -237,7 +237,9 @@ so colours survive a reload. Each note also has a small right-aligned relative t
 at its bottom-right corner (just now, a minute ago, 3 hours ago, 2 days ago, …), derived
 from `created_at` and refreshed every 30 s; notes aged 3 hours or less carry a pulsing
 accent-colored glow (`.note.fresh::before`), which drops off automatically once they
-age past 3 hours. Landing plays a brief accent ring and glow; evicted or
+age past 3 hours. Incoming notes also play the embedded notification chime
+(`/msg_notif.mp3`, served on the display listener only and played by the live display
+and archive pages on SSE `message` events). Landing plays a brief accent ring and glow; evicted or
 hidden notes fade out with a slight blur. The display waits for Caveat to load (1.8 s
 fallback) before replaying history, so the 3:2 box measurements use the real glyphs.
 The drop form is a cream paper composer card on a warm near-black desk backdrop

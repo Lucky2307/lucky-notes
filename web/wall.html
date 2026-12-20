@@ -184,6 +184,7 @@
   <ul class="wall-list" id="wallList" hidden></ul>
   <p class="wall-empty" id="wallEmpty" hidden>no notes yet.</p>
 </main>
+<audio id="notifySound" preload="auto" src="/msg_notif.mp3" aria-hidden="true"></audio>
 
 <script>
   (function () {
@@ -194,7 +195,17 @@
     var list = document.getElementById('wallList');
     var empty = document.getElementById('wallEmpty');
     var sub = document.getElementById('wallSub');
+    var notifySound = document.getElementById('notifySound');
     var messages = [];
+
+    function playNoteSound() {
+      if (!notifySound) return;
+      try {
+        notifySound.currentTime = 0;
+        var p = notifySound.play();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      } catch (e) {}
+    }
 
     var ACCENTS = [
       '176, 106, 38',
@@ -282,6 +293,7 @@
       for (var i = 0; i < messages.length; i++) {
         if (messages[i].id === m.id) return;
       }
+      playNoteSound();
       messages.unshift(m);
       if (messages.length > MAX) messages.length = MAX;
       render();

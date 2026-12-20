@@ -46,7 +46,7 @@ import (
 	"github.com/joho/godotenv"
 )
 
-//go:embed web/*.html web/matter.min.js web/fonts/*.woff2 web/favicon.svg
+//go:embed web/*.html web/matter.min.js web/fonts/*.woff2 web/favicon.svg web/msg_notif.mp3
 var webFS embed.FS
 
 // Fonts are embedded and served by explicit name so the public listener never
@@ -919,6 +919,24 @@ func (a *App) handleFavicon(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(raw)
 }
 
+// handleNotifySound serves the embedded new-note chime to the private display
+// pages (never the public listener).
+func (a *App) handleNotifySound(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	raw, err := webFS.ReadFile("web/msg_notif.mp3")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(raw)
+}
+
 // handleMatter serves the vendored physics engine (Matter.js, MIT) to the
 // display page. Like the display routes, it exists only on the private port.
 func (a *App) handleMatter(w http.ResponseWriter, r *http.Request) {
@@ -1295,6 +1313,7 @@ func runServe() error {
 	disp.HandleFunc("/api/media", app.handleMediaList)
 	disp.HandleFunc("/media/", app.handleMediaFile)
 	disp.HandleFunc("/matter.min.js", app.handleMatter)
+	disp.HandleFunc("/msg_notif.mp3", app.handleNotifySound)
 	disp.HandleFunc("/fonts/", app.handleFont)
 	disp.HandleFunc("/favicon.svg", app.handleFavicon)
 	disp.HandleFunc("/api/admin/blackout", app.handleBlackout)

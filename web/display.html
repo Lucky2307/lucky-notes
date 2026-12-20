@@ -431,6 +431,7 @@
   <div class="saver-layer" id="saverLayerB"></div>
 </div>
 <a class="view-switch" href="/wall" aria-label="Open message archive">archive <span aria-hidden="true">→</span></a>
+<audio id="notifySound" preload="auto" src="/msg_notif.mp3" aria-hidden="true"></audio>
 
 <script src="/matter.min.js"></script>
 <script>
@@ -439,6 +440,16 @@
 
     var stage = document.getElementById('stage');
     var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var notifySound = document.getElementById('notifySound');
+
+    function playNoteSound() {
+      if (!notifySound) return;
+      try {
+        notifySound.currentTime = 0;
+        var p = notifySound.play();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      } catch (e) {}
+    }
 
     var M = window.Matter;
     var Engine = M.Engine, Composite = M.Composite, Bodies = M.Bodies, Body = M.Body, Sleeping = M.Sleeping;
@@ -1601,6 +1612,7 @@
       if (seen[m.id]) return;
       if (loading) { missed.push(m); return; }
       seen[m.id] = true;
+      playNoteSound();
       if (blackout) return; // picked up by the history resync when the curtain lifts
       if (saverOn) wakeSaver(); // new note: wake first, then let it drop
       noteActivity();
