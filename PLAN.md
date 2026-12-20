@@ -45,7 +45,7 @@ auth, no token, no path trick needed. The public side simply doesn't have those 
 | Public routes | `GET /` form · `GET /api/mine` (this browser's visible notes) · `POST /api/mine/delete` (own note only) · `POST /send` · `GET /matter.min.js` |
 | Display routes | `GET /` (pile page) · `GET /wall` (message archive) · `GET /api/feed` (SSE) · `GET /api/messages?limit=N` (history) · `GET /api/media` (screensaver list/config) · `GET /media/<name>` (media files) · `GET /matter.min.js` |
 | Physics | Matter.js 0.20 (vendored, MIT) — oriented boxes, friction, tipping; no build step |
-| Config | `.env` in the working directory is loaded at startup (existing shell env wins; shared with Docker Compose, `.env.example` documents it): `PORT`/`PUBLIC_PORT=8080`, `DISPLAY_PORT`/`WALL_PORT=8081`, `DATA_DIR`, `MAX_LEN=280`, `MEDIA_DIR`/`MEDIA_HOST_PATH=media`, `IDLE_SECONDS=120`, `SLIDE_SECONDS=30` |
+| Config | `.env` in the working directory is loaded at startup (existing shell env wins; shared with Docker Compose, `.env.example` documents it): `PORT`/`PUBLIC_PORT=8080`, `DISPLAY_PORT`/`WALL_PORT=8081`, `DATA_DIR`, `MAX_LEN=280`, `MEDIA_DIR`/`MEDIA_HOST_PATH=media`, `IDLE_SECONDS=120`, `IMAGE_SECONDS=10`, `VIDEO_SECONDS=30` |
 | Admin | CLI subcommands over SSH: `blackout on/off`, `hide <id>`, `clear` (admin routes: POST only, local Host + Origin check) |
 | Rate limit | In-memory /send burst/cooldown per cookie owner + IP fallback; `RATE_LIMIT=off` disables |
 | Size | ~500 lines total, including both HTML pages |
@@ -110,7 +110,8 @@ activation** so new files show up without a restart) and `/media/<name>`
 no dotfiles/symlinks/subdirectories). Nothing is embedded; missing or empty folder
 means the screensaver never starts. Needs the GPU `render,video` fix for smooth video.
 
-Each slide holds **30 s** (`SLIDE_SECONDS=30`) with an ~0.8 s crossfade, a shuffle
+Images hold **10 s** (`IMAGE_SECONDS=10`) and videos hold **30 s** (`VIDEO_SECONDS=30`)
+with an ~0.8 s crossfade, a shuffle
 bag with no immediate repeats, and media shown **contained over a blurred, dimmed
 cover copy of itself** (a second muted `<video>` clone for videos; plain letterbox
 if that cannot play). Only the active slide is loaded/playing. Videos are muted and

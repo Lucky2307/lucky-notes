@@ -498,7 +498,8 @@
     var saverBad = {};
     var saverItems = [];
     var saverIdleMs = 120000;
-    var saverSlideMs = 30000;
+    var saverImageMs = 10000;
+    var saverVideoMs = 30000;
     var saverConfigLoaded = false;
     var saverSlideTimer = 0;
     var warmImg = null;
@@ -1176,9 +1177,11 @@
     function applyMediaData(data) {
       if (!data) return false;
       var idleSec = Number(data.idleSeconds);
-      var slideSec = Number(data.slideSeconds);
+      var imageSec = Number(data.imageSeconds);
+      var videoSec = Number(data.videoSeconds);
       saverIdleMs = (isFinite(idleSec) && idleSec >= 0) ? idleSec * 1000 : 120000;
-      saverSlideMs = (isFinite(slideSec) && slideSec > 0) ? slideSec * 1000 : 30000;
+      saverImageMs = (isFinite(imageSec) && imageSec > 0) ? imageSec * 1000 : 10000;
+      saverVideoMs = (isFinite(videoSec) && videoSec > 0) ? videoSec * 1000 : 30000;
       saverItems = Array.isArray(data.items) ? data.items.filter(function (it) {
         return it && typeof it.url === 'string' && typeof it.name === 'string' &&
           (it.kind === 'image' || it.kind === 'video');
@@ -1343,7 +1346,7 @@
         el.appendChild(bg);
         el.appendChild(fg);
 
-        var slot = saverSlideMs / 1000;
+        var slot = saverVideoMs / 1000;
         var startAt = null;
         var fgStarted = false;
         var bgStarted = false;
@@ -1435,9 +1438,10 @@
       var item = nextMediaItem();
       if (!item) { wakeSaver(); return; }
       var gen = saverGen;
+      var holdMs = item.kind === 'video' ? saverVideoMs : saverImageMs;
       saverSlideTimer = setTimeout(function () {
         if (gen === saverGen && saverOn) showNextSlide();
-      }, saverSlideMs);
+      }, holdMs);
       showSlide(item, gen);
       warmNextMedia();
     }

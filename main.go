@@ -586,7 +586,8 @@ type App struct {
 	limiter      *Limiter
 	mediaDir     string
 	idleSeconds  int
-	slideSeconds int
+	imageSeconds int
+	videoSeconds int
 }
 
 type dropData struct {
@@ -803,7 +804,8 @@ type mediaItem struct {
 
 type mediaList struct {
 	IdleSeconds  int         `json:"idleSeconds"`
-	SlideSeconds int         `json:"slideSeconds"`
+	ImageSeconds int         `json:"imageSeconds"`
+	VideoSeconds int         `json:"videoSeconds"`
 	Items        []mediaItem `json:"items"`
 }
 
@@ -851,7 +853,8 @@ func (a *App) handleMediaList(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, mediaList{
 		IdleSeconds:  a.idleSeconds,
-		SlideSeconds: a.slideSeconds,
+		ImageSeconds: a.imageSeconds,
+		VideoSeconds: a.videoSeconds,
 		Items:        a.scanMedia(),
 	})
 }
@@ -1232,9 +1235,13 @@ func runServe() error {
 		limiter = NewLimiter()
 	}
 	idleSeconds := envInt("IDLE_SECONDS", 120)
-	slideSeconds := envInt("SLIDE_SECONDS", 30)
-	if slideSeconds < 1 {
-		slideSeconds = 30
+	imageSeconds := envInt("IMAGE_SECONDS", 10)
+	if imageSeconds < 1 {
+		imageSeconds = 10
+	}
+	videoSeconds := envInt("VIDEO_SECONDS", 30)
+	if videoSeconds < 1 {
+		videoSeconds = 30
 	}
 	app := &App{
 		store:        store,
@@ -1243,7 +1250,8 @@ func runServe() error {
 		limiter:      limiter,
 		mediaDir:     env("MEDIA_DIR", env("MEDIA_HOST_PATH", "media")),
 		idleSeconds:  idleSeconds,
-		slideSeconds: slideSeconds,
+		imageSeconds: imageSeconds,
+		videoSeconds: videoSeconds,
 	}
 
 	pub := http.NewServeMux()
@@ -1324,8 +1332,8 @@ func runServe() error {
 	log.Printf("public  http://%s/  (drop form)", pubAddr)
 	log.Printf("display http://%s/  (kiosk page)", dispAddr)
 	if idleSeconds > 0 {
-		log.Printf("media   %s (%d files; screensaver after %ds, %ds each)",
-			app.mediaDir, len(app.scanMedia()), idleSeconds, slideSeconds)
+		log.Printf("media   %s (%d files; screensaver after %ds, images %ds, videos %ds)",
+			app.mediaDir, len(app.scanMedia()), idleSeconds, imageSeconds, videoSeconds)
 	}
 
 	select {
@@ -1429,7 +1437,8 @@ env:
   RATE_LIMIT=off     disable the /send burst/cooldown limiter
   MEDIA_DIR / MEDIA_HOST_PATH=media  photos/videos folder for the screensaver
   IDLE_SECONDS=120   idle time before the screensaver starts (0 disables)
-  SLIDE_SECONDS=30   how long each screensaver slide stays up
+  IMAGE_SECONDS=10   how long each image stays up
+  VIDEO_SECONDS=30   how long each video stays up
 `)
 }
 

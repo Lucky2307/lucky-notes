@@ -14,7 +14,8 @@ services:
       MAX_LEN: "${MAX_LEN:-280}"
       MEDIA_DIR: /media
       IDLE_SECONDS: "${IDLE_SECONDS:-120}"
-      SLIDE_SECONDS: "${SLIDE_SECONDS:-30}"
+      IMAGE_SECONDS: "${IMAGE_SECONDS:-10}"
+      VIDEO_SECONDS: "${VIDEO_SECONDS:-30}"
     volumes:
       - ./data:/data
       - "${MEDIA_HOST_PATH:-./media}:/media:ro"
