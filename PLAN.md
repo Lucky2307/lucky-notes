@@ -185,8 +185,7 @@ before vanishing, while its trail stretches from the appearance point to meet it
 full tail then stays in place and phases out on its own (pure CSS compositor
 animations, paused during blackout and reduced to a still star field with no falling
 stars under `prefers-reduced-motion`). Notes are
-**slightly translucent cream paper tiles** about **20% smaller** than the first pass so
-more fit on screen, with irregular hand-cut corners, faint diagonal colored-pencil
+**slightly translucent cream paper tiles** scaled another ~25% smaller (tighter padding, max font 44 / min 16, height target 34% of viewport) so more fit on screen, with irregular hand-cut corners, faint diagonal colored-pencil
 hatching, a small hand-drawn swash under the text, paper-grain shading, soft shadow,
 **Caveat** dark-ink handwriting and one deep colored-pencil accent per note (amber,
 sage, dusty rose, periwinkle, terracotta) picked deterministically from the message id
@@ -204,7 +203,12 @@ and shrinks to dart size (~0.76 s). While this runs the real composer is hidden 
 hint says “folding it up…”. The dart then glides to the top-right corner (~2.8 s) along
 a curved flight path with one large full loop around the middle; it slows down through
 the twist (half speed, with short smooth ramps) then speeds back up along the exit,
-rotating through the loop to follow the path. Afterwards the cleared composer returns
+rotating through the loop to follow the path. A **dashed cream trajectory trail** is
+drawn on a separate full-viewport SVG layer behind the page content: an SVG path copies
+the exact flight path (including the loop) and a masked stroke-reveal animation (same
+time/arc-length frames as the plane) extends it right up to the plane’s centre as it
+flies, so it behaves like a pencil tracing behind the plane. After the flight ends the
+complete trace stays in place and simply fades out over ~0.65 s. Afterwards the cleared composer returns
 with a soft ~0.8 s fade-in and refocuses the textarea. A
 screen-reader-only status announces the send, while validation errors appear inline in
 the hint line. After the plane lands (or when existing notes load), the hint line

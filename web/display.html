@@ -171,10 +171,10 @@
     position: absolute;
     top: 0;
     left: 0;
-    padding: 12px 16px;
+    padding: 10px 12px;
     box-sizing: border-box;
     border: 1px solid rgba(var(--accent-rgb), .55);
-    border-radius: 15px 11px 14px 12px / 12px 15px 10px 14px;
+    border-radius: 13px 10px 12px 11px / 11px 13px 9px 12px;
     background:
       repeating-linear-gradient(118deg, rgba(var(--accent-rgb), .10) 0 1px, transparent 1px 9px),
       linear-gradient(180deg, rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 34%),
@@ -307,7 +307,7 @@
     var MAX_WAIT = 5000;          // ms before a drop is considered done
     var HISTORY_LIMIT = 40;       // most messages asked from /api/messages
     var REST_LIMIT = 260;         // simulation steps per note when rebuilding
-    var PAD_X = 34;               // horizontal padding (16px * 2) + borders (1px * 2)
+    var PAD_X = 26;               // horizontal padding (12px * 2) + borders (1px * 2)
     var HOLD_WARN = 1000;         // ms of holding still before a note starts trembling
     var HOLD_DELETE = 2000;       // ms of holding still before it implodes
     var HOLD_SLOP = 10;           // px the pointer may drift and still count as held
@@ -459,16 +459,16 @@
 
     var ASPECT = 1.5; // target box width : height (3:2, landscape)
 
-    // Aim for a 3:2 block whose height is at most H, now about 20% smaller
-    // than the old serif tiles so more notes fit on the screen. For n chars at
-    // font size f in Caveat: natural width ~ 0.42*f*n, line height ~ 1.14*f,
-    // so the text area is ~ 0.48*f*f*n. A 3:2 box of height h has area
-    // ASPECT*h*h, which gives f = h * sqrt(ASPECT / (0.48*n)).
+    // Aim for a 3:2 block whose height is at most H, another ~25% smaller so
+    // more notes fit on the screen. For n chars at font size f in Caveat:
+    // natural width ~ 0.42*f*n, line height ~ 1.14*f, so the text area is
+    // ~ 0.48*f*f*n. A 3:2 box of height h has area ASPECT*h*h, which gives
+    // f = h * sqrt(ASPECT / (0.48*n)).
     function fontFor(n) {
-      var h = Math.min(vw * 0.52 / ASPECT, vh * 0.46);
+      var h = Math.min(vw * 0.42 / ASPECT, vh * 0.34);
       var f = h * Math.sqrt(ASPECT / (0.48 * Math.max(n, 1)));
-      var maxF = Math.min(vw * 0.045, 58);
-      var minF = 20;
+      var maxF = Math.min(vw * 0.036, 44);
+      var minF = 16;
       return Math.max(minF, Math.min(maxF, f));
     }
 

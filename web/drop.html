@@ -186,20 +186,28 @@
   .plane.go .flyer-message {
     animation: flyerTextOut 280ms ease-in both;
   }
-  .trail {
-    position: absolute;
-    right: 94%;
-    top: 50%;
-    width: 58px;
-    height: 2px;
-    border-radius: 2px;
-    background: linear-gradient(270deg, rgba(255, 247, 231, .5), rgba(255, 247, 231, 0));
+  /* Dashed pencil-like trace of the plane's actual trajectory, drawn behind
+     the plane (above the background, below the page content) and faded after
+     the flight finishes. */
+  .trail-svg {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    display: none;
     opacity: 0;
-    transform: translateY(-50%) scaleX(.2);
-    transform-origin: 100% 50%;
   }
-  .plane.go .trail {
-    animation: planeTrail 3560ms linear both;
+  .trail-svg.go { display: block; }
+  #trailPath {
+    fill: none;
+    stroke: rgba(255, 247, 231, .72);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 8 7;
   }
 
   @keyframes foldTop {
@@ -221,12 +229,6 @@
     0% { opacity: 1; }
     35% { opacity: .85; }
     100% { opacity: 0; }
-  }
-  @keyframes planeTrail {
-    0%, 21% { opacity: 0; transform: translateY(-50%) scaleX(.2); }
-    27% { opacity: .5; transform: translateY(-50%) scaleX(1); }
-    92% { opacity: .32; transform: translateY(-50%) scaleX(1); }
-    100% { opacity: 0; transform: translateY(-50%) scaleX(1); }
   }
 
   form { animation: rise 600ms 70ms var(--out) both; }
@@ -519,9 +521,17 @@
   <div class="wall-stage" id="wallStage"></div>
 </div>
 
+<svg class="trail-svg" id="trailSvg" aria-hidden="true">
+  <defs>
+    <mask id="trailMask" maskUnits="userSpaceOnUse" x="0" y="0" width="1280" height="800">
+      <path id="trailReveal" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="butt" stroke-linejoin="round"></path>
+    </mask>
+  </defs>
+  <path id="trailPath" mask="url(#trailMask)"></path>
+</svg>
+
 <div class="plane" id="plane" aria-hidden="true">
   <div class="plane-go">
-    <span class="trail"></span>
     <div class="plane-fold">
       <div class="flyer-box">
         <span class="wing wing-top"></span>
@@ -547,11 +557,16 @@
     var planeGo = plane ? plane.querySelector('.plane-go') : null;
     var flyerBox = plane ? plane.querySelector('.flyer-box') : null;
     var flyerMessage = document.getElementById('flyerMessage');
+    var trailSvg = document.getElementById('trailSvg');
+    var trailPath = document.getElementById('trailPath');
+    var trailReveal = document.getElementById('trailReveal');
+    var trailMask = document.getElementById('trailMask');
     var max = {{.MaxLen}};
     var baseHint = hint.textContent;
     var HINT_TIPS = 'drag a note to move it around\nhold a note still for 2 seconds to delete it';
     var sending = false;
     var planeTimer = 0, statusTimer = 0, planeAnim = null;
+    var trailTimer = 0, trailRevealAnim = null, trailFadeAnim = null;
 
     function prefersReduced() {
       return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -565,6 +580,10 @@
       if (!plane || !planeGo || !paper || prefersReduced()) return false;
       clearTimeout(planeTimer);
       if (planeAnim) { planeAnim.cancel(); planeAnim = null; }
+      clearTimeout(trailTimer);
+      if (trailRevealAnim) { trailRevealAnim.cancel(); trailRevealAnim = null; }
+      if (trailFadeAnim) { trailFadeAnim.cancel(); trailFadeAnim = null; }
+      if (trailSvg) trailSvg.classList.remove('go');
       plane.classList.remove('go');
       paper.classList.remove('is-flying');
       void plane.offsetWidth;
@@ -701,6 +720,52 @@
         prevAngle = ang;
         var tfrac = timeCum[i] / totalTimeWeight;
         frames.push(frame(foldFrac + (1 - foldFrac) * tfrac, q, ang, scaleTo * (1 + 0.12 * frac), i === STEPS ? 0 : 1));
+      }
+
+      // Dashed pencil trail: the exact flight trajectory drawn in sync with
+      // the plane (masked by a path whose dashoffset grows with flight
+      // progress), then left in place to fade out after the flight ends.
+      if (trailSvg && trailPath && trailReveal && trailMask && trailSvg.animate && trailReveal.animate) {
+        var vwNow = window.innerWidth, vhNow = window.innerHeight;
+        trailSvg.setAttribute('viewBox', '0 0 ' + vwNow + ' ' + vhNow);
+        trailMask.setAttribute('x', '0');
+        trailMask.setAttribute('y', '0');
+        trailMask.setAttribute('width', String(vwNow));
+        trailMask.setAttribute('height', String(vhNow));
+        var d = 'M' + pts[0].x.toFixed(2) + ' ' + pts[0].y.toFixed(2);
+        for (i = 1; i < pts.length; i++) {
+          d += ' L' + pts[i].x.toFixed(2) + ' ' + pts[i].y.toFixed(2);
+        }
+        trailPath.setAttribute('d', d);
+        trailReveal.setAttribute('d', d);
+        trailReveal.style.strokeDasharray = totalLen.toFixed(2) + ' ' + totalLen.toFixed(2);
+        trailReveal.style.strokeDashoffset = totalLen.toFixed(2) + 'px';
+        var revealFrames = [
+          { offset: 0, strokeDashoffset: totalLen.toFixed(2) + 'px' },
+          { offset: foldFrac, strokeDashoffset: totalLen.toFixed(2) + 'px' },
+        ];
+        for (i = 1; i <= STEPS; i++) {
+          var trailTf = timeCum[i] / totalTimeWeight;
+          revealFrames.push({
+            offset: foldFrac + (1 - foldFrac) * trailTf,
+            strokeDashoffset: (totalLen * (1 - i / STEPS)).toFixed(2) + 'px',
+          });
+        }
+        var TRAIL_FADE_MS = 650;
+        trailSvg.classList.add('go');
+        trailRevealAnim = trailReveal.animate(revealFrames, { duration: TOTAL, easing: 'linear', fill: 'both' });
+        trailFadeAnim = trailSvg.animate([
+          { offset: 0, opacity: 1 },
+          { offset: TOTAL / (TOTAL + TRAIL_FADE_MS), opacity: 1 },
+          { offset: 1, opacity: 0 },
+        ], { duration: TOTAL + TRAIL_FADE_MS, easing: 'linear', fill: 'both' });
+        trailTimer = setTimeout(function () {
+          if (trailRevealAnim) { trailRevealAnim.cancel(); trailRevealAnim = null; }
+          if (trailFadeAnim) { trailFadeAnim.cancel(); trailFadeAnim = null; }
+          trailSvg.classList.remove('go');
+          trailPath.setAttribute('d', '');
+          trailReveal.setAttribute('d', '');
+        }, TOTAL + TRAIL_FADE_MS + 60);
       }
 
       paper.classList.add('is-flying');
