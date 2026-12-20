@@ -46,7 +46,7 @@ auth, no token, no path trick needed. The public side simply doesn't have those 
 | Display routes | `GET /` (pile page) · `GET /wall` (message archive) · `GET /api/feed` (SSE) · `GET /api/messages?limit=N` (history) · `GET /api/media` (screensaver list/config) · `GET /media/<name>` (media files) · `GET /matter.min.js` |
 | Physics | Matter.js 0.20 (vendored, MIT) — oriented boxes, friction, tipping; no build step |
 | Config | `.env` in the working directory is loaded at startup (existing shell env wins; shared with Docker Compose, `.env.example` documents it): `PORT`/`PUBLIC_PORT=8080`, `DISPLAY_PORT`/`WALL_PORT=8081`, `DATA_DIR`, `MAX_LEN=280`, `MEDIA_DIR`/`MEDIA_HOST_PATH=media`, `IDLE_SECONDS=120`, `SLIDE_SECONDS=30` |
-| Admin | CLI subcommands over SSH: `blackout on/off`, `hide <id>`, `clear` |
+| Admin | CLI subcommands over SSH: `blackout on/off`, `hide <id>`, `clear` (admin routes: POST only, local Host + Origin check) |
 | Rate limit | In-memory /send burst/cooldown per cookie owner + IP fallback; `RATE_LIMIT=off` disables |
 | Size | ~500 lines total, including both HTML pages |
 
@@ -87,7 +87,7 @@ If that isn't fun, no amount of architecture will save it.
 
 Only after v0 has been used for a few days.
 
-- `docker compose` (as you asked): one service, `./data` volume, `restart: unless-stopped`, multi-stage `Dockerfile` (Go build → `scratch`, static binary), **both ports published only on `127.0.0.1`** using non-default host ports **18080 (public)** and **18081 (display/wall)** (`PUBLIC_PORT` / `WALL_PORT` override host side). Container listens on `0.0.0.0:18080` / `0.0.0.0:18081` via `BIND_ADDR=0.0.0.0` (the app default remains `127.0.0.1` for non-container runs). The display reaches `http://localhost:18081` on loopback; the internet only ever sees `18080` through the tunnel.
+- `docker compose` (as you asked): one service, `./data` volume, `restart: unless-stopped`, multi-stage `Dockerfile` (Go 1.27.5 build → `scratch`, static binary; `go.mod` at 1.27.5), **both ports published only on `127.0.0.1`** using non-default host ports **18080 (public)** and **18081 (display/wall)** (`PUBLIC_PORT` / `WALL_PORT` override host side). Public listener has read/write/idle timeouts; display keeps SSE unbounded. Container listens on `0.0.0.0:18080` / `0.0.0.0:18081` via `BIND_ADDR=0.0.0.0` (the app default remains `127.0.0.1` for non-container runs). The display reaches `http://localhost:18081` on loopback; the internet only ever sees `18080` through the tunnel.
 - cloudflared: add the Public Hostname in the dashboard → `http://localhost:18080`. Done, no config file. (The dashboard can't express "path-only" routing cleanly, so keep using the second port.)
 - **Fix the GPU**: `sudo usermod -aG render,video deck`, log out/in, confirm with `vainfo`. Your `-13` means Chromium is on software rendering right now.
 - Kiosk: `cage` session + GDM autologin, so the panel boots into `http://127.0.0.1:8081`. (Your nested test with the status bar doesn't count as proof — run it from a TTY or as a real session.)
@@ -161,7 +161,9 @@ The display is a separate process (Chromium), so the handler that receives `POST
 has to tell the page. Push, not poll: stdlib `http.Flusher` on the server plus a
 subscriber map (~40 lines), `EventSource` in the page (three lines). Instant,
 auto-reconnects, and replays anything missed via `Last-Event-ID` (the event `id:` is the
-message id). A `: ping` heartbeat every 20 s keeps the connection honest. WebSockets
+message id). A stalled subscriber whose buffer fills is evicted and its stream closed so
+it reconnects; both pages resync from `/api/messages` on reconnect to pick up hide/clear
+state too. A `: ping` heartbeat every 20 s keeps the connection honest. WebSockets
 would add a dependency for a direction you don't need — only server → display is pushed.
 
 ### Rate limiting — send burst then cooldown
@@ -174,9 +176,10 @@ before either is consumed, and validation errors (empty/too long) don't burn quo
 `CF-Connecting-IP` is used for the client IP when present (cloudflared), otherwise the
 TCP peer. Exceeded sends get `429` + `Retry-After` seconds + friendly JSON/form error
 (“Slow down — try again in 30s.”); the no-JS form preserves the typed body. Reads and
-`/api/mine/delete` are not limited. Buckets are swept after an hour idle; `RATE_LIMIT=off`
-disables the limiter for seeding/tests. Cloudflare edge rules can be added later as an
-outer bot/DDoS layer.
+`/api/mine/delete` are not limited. Denied requests do not create buckets, so random
+cookies during an IP cooldown cannot grow the map; idle buckets (>1 h) are swept at most
+once a minute rather than per request. `RATE_LIMIT=off` disables the limiter for
+seeding/tests. Cloudflare edge rules can be added later as an outer bot/DDoS layer.
 
 ### Routes — two ports
 

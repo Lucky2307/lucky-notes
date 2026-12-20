@@ -75,6 +75,7 @@ const (
 	ipRateBurst       = 10
 	ipRateCooldown    = 30 * time.Second
 	rateSweepAge      = 1 * time.Hour
+	rateSweepEvery    = 1 * time.Minute
 )
 
 var maxLen = 280
@@ -236,6 +237,14 @@ func (s *Store) Add(body, owner string) (Message, error) {
 	defer s.mu.Unlock()
 
 	m := Message{ID: s.nextID, Body: body, CreatedAt: time.Now().Unix()}
+	prevNextID := s.nextID
+	prevMsgLen := len(s.msgs)
+	ownersWasNil := s.owners == nil
+	var prevIDs []int64
+	hadOwner := false
+	if owner != "" {
+		prevIDs, hadOwner = s.owners[owner]
+	}
 	s.nextID++
 	s.msgs = append(s.msgs, m)
 	if owner != "" {
@@ -245,6 +254,18 @@ func (s *Store) Add(body, owner string) (Message, error) {
 		s.owners[owner] = append(s.owners[owner], m.ID)
 	}
 	if err := s.saveLocked(); err != nil {
+		s.nextID = prevNextID
+		s.msgs = s.msgs[:prevMsgLen]
+		if owner != "" {
+			if hadOwner {
+				s.owners[owner] = prevIDs
+			} else {
+				delete(s.owners, owner)
+			}
+			if ownersWasNil && len(s.owners) == 0 {
+				s.owners = nil
+			}
+		}
 		return Message{}, err
 	}
 	return m, nil
@@ -306,7 +327,11 @@ func (s *Store) HideOwned(id int64, owner string) (bool, error) {
 		return true, nil
 	}
 	s.msgs[i].Hidden = true
-	return true, s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.msgs[i].Hidden = false
+		return false, err
+	}
+	return true, nil
 }
 
 // Owned returns this sender's visible messages, newest first.
@@ -350,22 +375,38 @@ func (s *Store) Hide(id int64) (bool, error) {
 		return true, nil
 	}
 	s.msgs[i].Hidden = true
-	return true, s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.msgs[i].Hidden = false
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Store) Clear() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prevMsgs := s.msgs
+	prevOwners := s.owners
 	s.msgs = nil
 	s.owners = map[string][]int64{}
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.msgs = prevMsgs
+		s.owners = prevOwners
+		return err
+	}
+	return nil
 }
 
 func (s *Store) SetBlackout(on bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prev := s.blackout
 	s.blackout = on
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.blackout = prev
+		return err
+	}
+	return nil
 }
 
 func (s *Store) Blackout() bool {
@@ -416,7 +457,10 @@ func (h *Hub) Broadcast(e event) {
 		select {
 		case ch <- e:
 		default:
-			// Stalled reader. Drop it; it resyncs from Last-Event-ID on reconnect.
+			// Stalled reader: evict and close its stream so EventSource
+			// reconnects and resyncs instead of silently missing events.
+			delete(h.subs, ch)
+			close(ch)
 		}
 	}
 }
@@ -433,10 +477,10 @@ type rateBucket struct {
 // Limiter is a tiny in-memory burst-then-cooldown limiter keyed by anonymous
 // browser owner hash and, as a fallback, client IP. State resets on restart.
 type Limiter struct {
-	mu      sync.Mutex
-	buckets map[string]*rateBucket
-	calls   int
-	now     func() time.Time
+	mu        sync.Mutex
+	buckets   map[string]*rateBucket
+	lastSweep time.Time
+	now       func() time.Time
 }
 
 func NewLimiter() *Limiter {
@@ -474,10 +518,10 @@ func commitBucket(b *rateBucket, now time.Time, burst int, window, cooldown time
 }
 
 func (l *Limiter) sweepLocked(now time.Time) {
-	l.calls++
-	if len(l.buckets) < 256 && l.calls%1024 != 0 {
+	if !l.lastSweep.IsZero() && now.Sub(l.lastSweep) < rateSweepEvery {
 		return
 	}
+	l.lastSweep = now
 	for k, b := range l.buckets {
 		if now.Sub(b.lastSeen) > rateSweepAge {
 			delete(l.buckets, k)
@@ -486,8 +530,9 @@ func (l *Limiter) sweepLocked(now time.Time) {
 }
 
 // AllowSend checks both the browser-owner bucket and the IP bucket without
-// consuming either unless both allow the send. Denied calls still refresh
-// lastSeen on the buckets so active cooldowns are not swept away early.
+// creating buckets for denied requests, so a flood of random cookies while an
+// IP is cooling down cannot grow the map. Denied calls refresh lastSeen on the
+// bucket enforcing the cooldown. Buckets are only committed if both allow.
 func (l *Limiter) AllowSend(ownerKey, ipKey string) (bool, time.Duration) {
 	if l == nil {
 		return true, 0
@@ -495,22 +540,25 @@ func (l *Limiter) AllowSend(ownerKey, ipKey string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	l.sweepLocked(now)
+
+	if b := l.buckets[ownerKey]; b != nil {
+		if ok, retry := probeBucket(b, now); !ok {
+			b.lastSeen = now
+			return false, retry
+		}
+	}
+	if b := l.buckets[ipKey]; b != nil {
+		if ok, retry := probeBucket(b, now); !ok {
+			b.lastSeen = now
+			return false, retry
+		}
+	}
+
 	ob := l.bucketLocked(ownerKey)
 	ib := l.bucketLocked(ipKey)
-	ob.lastSeen = now
-	ib.lastSeen = now
-
-	if ok, retry := probeBucket(ob, now); !ok {
-		l.sweepLocked(now)
-		return false, retry
-	}
-	if ok, retry := probeBucket(ib, now); !ok {
-		l.sweepLocked(now)
-		return false, retry
-	}
 	commitBucket(ob, now, ownerRateBurst, rateWindow, ownerRateCooldown)
 	commitBucket(ib, now, ipRateBurst, rateWindow, ipRateCooldown)
-	l.sweepLocked(now)
 	return true, 0
 }
 
@@ -1033,7 +1081,10 @@ func (a *App) handleFeed(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case e := <-ch:
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
 			if e.id > 0 {
 				if e.id <= lastID {
 					continue
@@ -1069,7 +1120,55 @@ func writeEvent(w io.Writer, name string, data interface{}, id int64) error {
 
 // ------------------------------------------------------------------- admin
 
+func isLocalAdminHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return false
+}
+
+// adminRequestAllowed guards the loopback-only admin endpoints against
+// cross-site browser requests and DNS rebinding: POST only, local Host, a
+// browser Origin (when sent) must also be local, and cross-site fetch metadata
+// is refused. The CLI sends none of those browser headers, so it still works.
+func adminRequestAllowed(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return false
+	}
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if !isLocalAdminHost(strings.Trim(host, "[]")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !isLocalAdminHost(u.Hostname()) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return false
+		}
+	}
+	if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	return true
+}
+
 func (a *App) handleBlackout(w http.ResponseWriter, r *http.Request) {
+	if !adminRequestAllowed(w, r) {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
 	on := r.FormValue("on") == "1"
 	if err := a.store.SetBlackout(on); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1080,6 +1179,13 @@ func (a *App) handleBlackout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleHide(w http.ResponseWriter, r *http.Request) {
+	if !adminRequestAllowed(w, r) {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
 	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
 	if err != nil {
 		http.Error(w, "id must be a number", http.StatusBadRequest)
@@ -1099,6 +1205,9 @@ func (a *App) handleHide(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleClear(w http.ResponseWriter, r *http.Request) {
+	if !adminRequestAllowed(w, r) {
+		return
+	}
 	if err := a.store.Clear(); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1189,8 +1298,21 @@ func runServe() error {
 	pubAddr := env("BIND_ADDR", "127.0.0.1") + ":" + env("PORT", env("PUBLIC_PORT", "8080"))
 	dispAddr := env("BIND_ADDR", "127.0.0.1") + ":" + env("DISPLAY_PORT", env("WALL_PORT", "8081"))
 
-	s1 := &http.Server{Addr: pubAddr, Handler: pub, ReadHeaderTimeout: 5 * time.Second}
-	s2 := &http.Server{Addr: dispAddr, Handler: disp, ReadHeaderTimeout: 5 * time.Second}
+	s1 := &http.Server{
+		Addr:              pubAddr,
+		Handler:           pub,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	s2 := &http.Server{
+		Addr:              dispAddr,
+		Handler:           disp,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		// No ReadTimeout/WriteTimeout: /api/feed is a long-lived SSE stream.
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

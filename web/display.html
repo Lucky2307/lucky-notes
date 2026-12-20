@@ -1519,6 +1519,14 @@
 
     function connectFeed() {
       var es = new EventSource('/api/feed');
+      var feedOpened = false;
+
+      // Reconnects (including after the server evicts a stalled subscriber)
+      // refresh the pile from history so missed hide/clear events resync too.
+      es.addEventListener('open', function () {
+        if (feedOpened) loadHistory();
+        else feedOpened = true;
+      });
 
       es.addEventListener('state', function (e) {
         var s = JSON.parse(e.data);
