@@ -6,11 +6,19 @@
 <meta name="color-scheme" content="dark">
 <meta name="robots" content="noindex, nofollow">
 <title>deck</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
   @font-face {
     font-family: "Caveat";
     src: url("/fonts/caveat-latin.woff2") format("woff2");
     font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Instrument Sans";
+    src: url("/fonts/instrument-sans-latin.woff2") format("woff2");
+    font-weight: 400 600;
     font-style: normal;
     font-display: swap;
   }
@@ -32,6 +40,41 @@
     -webkit-user-select: none;
     user-select: none;
   }
+
+  /* Top-right switch between the live falling-note wall and /wall archive. */
+  .view-switch {
+    position: fixed;
+    top: max(16px, env(safe-area-inset-top));
+    right: max(16px, env(safe-area-inset-right));
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 999px;
+    border: 1px solid rgba(232, 178, 122, .42);
+    background: rgba(12, 10, 8, .72);
+    color: #f2ebdd;
+    font-family: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: .86rem;
+    font-weight: 560;
+    letter-spacing: .02em;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .7);
+    transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, opacity 400ms ease, transform 180ms ease;
+  }
+  .view-switch:hover {
+    background: rgba(30, 23, 17, .88);
+    border-color: rgba(232, 178, 122, .78);
+    color: #fff6e8;
+  }
+  .view-switch:active { transform: scale(.96); }
+  .view-switch:focus-visible { outline: 2px solid #e8b27a; outline-offset: 3px; }
+  body.curtain .view-switch { opacity: 0; pointer-events: none; }
 
   /* Pure black sky behind the pile. Stars pop on and off at their own random
      rhythms; a few long falling stars sweep down-left. Hidden with the notes
@@ -273,7 +316,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .note, #stage, #sky { transition: none; }
+    .note, #stage, #sky, .view-switch { transition: none; }
     .note::after { display: none; }
     .note.imploding { animation: none; opacity: 0; }
     .star { animation: none; opacity: var(--hi, .8); }
@@ -284,6 +327,7 @@
 <body>
 <div id="sky" aria-hidden="true"></div>
 <div id="stage"></div>
+<a class="view-switch" href="/wall" aria-label="Open message archive">archive <span aria-hidden="true">→</span></a>
 
 <script src="/matter.min.js"></script>
 <script>

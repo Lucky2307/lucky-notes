@@ -29,7 +29,7 @@ That's the whole feature. No art, no stats, no channels, no admin UI, no session
 | Port | Bound to | Served to | What |
 |---|---|---|---|
 | 8080 | `127.0.0.1` | cloudflared → the internet | `GET /` form · `GET /api/mine` · `POST /send` |
-| 8081 | `127.0.0.1` | the Deck's browser only | `GET /` display · `GET /api/feed` (SSE) · `GET /api/messages` (history) |
+| 8081 | `127.0.0.1` | the Deck's browser only | `GET /` display · `GET /wall` archive · `GET /api/feed` (SSE) · `GET /api/messages` (history) |
 
 cloudflared points `luckyisk.com` → `http://localhost:8080`. Port 8081 is never in
 any ingress rule, so the display and the wall cannot be reached from outside — no
@@ -40,13 +40,14 @@ auth, no token, no path trick needed. The public side simply doesn't have those 
 | | |
 |---|---|
 | Language | Go (stdlib only: `net/http`, `html/template`, `embed`, `encoding/json`) |
-| Storage | one JSON file, capped at 200 messages; hashed anonymous-browser owner IDs for sender history. No database. |
+| Storage | one JSON file, keeps all messages (no storage cap); hashed anonymous-browser owner IDs for sender history. No database. |
 | Transport | SSE on `/api/feed`, localhost only. No polling, no WebSockets. |
 | Public routes | `GET /` form · `GET /api/mine` (this browser's visible notes) · `POST /api/mine/delete` (own note only) · `POST /send` · `GET /matter.min.js` |
-| Display routes | `GET /` (pile page) · `GET /api/feed` (SSE) · `GET /api/messages?limit=N` (history) · `GET /matter.min.js` |
+| Display routes | `GET /` (pile page) · `GET /wall` (message archive) · `GET /api/feed` (SSE) · `GET /api/messages?limit=N` (history) · `GET /matter.min.js` |
 | Physics | Matter.js 0.20 (vendored, MIT) — oriented boxes, friction, tipping; no build step |
 | Config | `PORT=8080`, `DISPLAY_PORT=8081`, `DATA_DIR`, `MAX_LEN=280` |
 | Admin | CLI subcommands over SSH: `blackout on/off`, `hide <id>`, `clear` |
+| Rate limit | In-memory /send burst/cooldown per cookie owner + IP fallback; `RATE_LIMIT=off` disables |
 | Size | ~500 lines total, including both HTML pages |
 
 No slug: the drop page is the root, the domain is the link. If bots ever find it, the
@@ -90,8 +91,11 @@ Only after v0 has been used for a few days.
 - cloudflared: add the Public Hostname in the dashboard → `http://localhost:18080`. Done, no config file. (The dashboard can't express "path-only" routing cleanly, so keep using the second port.)
 - **Fix the GPU**: `sudo usermod -aG render,video deck`, log out/in, confirm with `vainfo`. Your `-13` means Chromium is on software rendering right now.
 - Kiosk: `cage` session + GDM autologin, so the panel boots into `http://127.0.0.1:8081`. (Your nested test with the status bar doesn't count as proof — run it from a TTY or as a real session.)
-- `/wall`: last 200 messages, scrollable — on 8081 only, never tunnelled.
-- Hardening that's actually needed at your traffic level: 280-char cap, 1 MB body limit, one send per 10 s per IP. Nothing more.
+- `/wall` is built: display-only scrollable archive of the last 200 visible messages
+  (newest first, cream paper tiles, live-updated via the SSE feed), with a top-right
+  `archive →` pill on the live wall and `← live wall` back link on the archive; hidden
+  during blackout, never exposed on the public listener. (Also on 8081 only, never tunnelled.)
+- Hardening that's actually needed at your traffic level: 280-char cap, 1 MB body limit, and the app-level `/send` burst/cooldown limiter (3 sends/20 s per browser then 30 s cooldown; 10/20 s per IP). Cloudflare edge rules can sit in front later if needed.
 
 ## v2 — when you're bored: the screen does something when idle
 
@@ -126,9 +130,13 @@ performance.
 
 ### JSON file, not SQLite
 
-At 200 messages and one an hour, a file behind a mutex is correct. Atomic write
-(temp + rename), cap at 200. Swap to SQLite (`modernc.org/sqlite`, pure Go) the day you
-want queries, not before.
+A file behind a mutex is correct for this personal wall, and all messages are kept
+indefinitely with atomic temp-file + rename writes. `GET /api/messages` uses a backward-scan
+`Store.Recent(limit)` so the last 40/200 visible notes stay cheap even as the file grows;
+`After`/`Owned` use binary search on the append-ordered IDs. `?limit` is capped at 200
+per request, not in storage. Swap to SQLite (`modernc.org/sqlite`, pure Go) the day the
+archive gets genuinely large or you want search/pagination/concurrent writers — not
+before. Hidden messages stay in the JSON (flagged `hidden`) unless `clear` wipes all.
 
 ### SSE, not polling
 
@@ -138,6 +146,20 @@ subscriber map (~40 lines), `EventSource` in the page (three lines). Instant,
 auto-reconnects, and replays anything missed via `Last-Event-ID` (the event `id:` is the
 message id). A `: ping` heartbeat every 20 s keeps the connection honest. WebSockets
 would add a dependency for a direction you don't need — only server → display is pushed.
+
+### Rate limiting — send burst then cooldown
+
+`POST /send` is limited in memory (no new dependencies/persistence) by a `Limiter` in
+`main.go`: per anonymous browser-owner hash (`sha256` of `deck_anon`) allow **3 sends in
+20 s**, then a **30 s cooldown**; a looser per-IP fallback allows **10 sends in 20 s** then
+30 s cooldown (catches cleared cookies / no-cookie clients). Both buckets are probed
+before either is consumed, and validation errors (empty/too long) don't burn quota.
+`CF-Connecting-IP` is used for the client IP when present (cloudflared), otherwise the
+TCP peer. Exceeded sends get `429` + `Retry-After` seconds + friendly JSON/form error
+(“Slow down — try again in 30s.”); the no-JS form preserves the typed body. Reads and
+`/api/mine/delete` are not limited. Buckets are swept after an hour idle; `RATE_LIMIT=off`
+disables the limiter for seeding/tests. Cloudflare edge rules can be added later as an
+outer bot/DDoS layer.
 
 ### Routes — two ports
 
@@ -156,11 +178,11 @@ random token (`crypto/rand`, base64url, 43 chars) and sets it `HttpOnly`,
 `SameSite=Lax`, `Path=/`, one-year expiry, and `Secure` when TLS or
 `X-Forwarded-Proto: https` is present. Only the token's SHA-256 hex hash is stored in
 `messages.json` as an `owners` map (`hash -> []messageID`); the raw token never hits
-disk. `Store.Add` records new IDs under the owner, trims/prunes the map when the
-200-message cap evicts old notes, and `Clear` empties it. `GET /api/mine` reads only the
+disk. `Store.Add` records new IDs under the owner without any storage cap/eviction, and
+`Clear` empties messages and owners. `GET /api/mine` reads only the
 cookie (never an owner parameter) and returns that browser's non-hidden notes newest
-first, same `id`/`body`/`created_at` JSON shape as `/api/messages`; hidden notes, notes
-evicted by the cap, and notes removed by `clear` disappear from it.
+first, same `id`/`body`/`created_at` JSON shape as `/api/messages`; hidden notes and
+notes removed by `clear` disappear from it.
 `POST /api/mine/delete` accepts only the cookie owner's own note ID (`Store.HideOwned`),
 marks it hidden, and broadcasts the normal `hide` SSE event so the Deck removes it from
 the wall too; other visitors' IDs and missing cookies get 404. `web/drop.html` fetches
@@ -171,7 +193,8 @@ Old `messages.json` files without `owners` load fine.
 
 Both listeners serve three self-hosted OFL webfonts (`/fonts/caveat-latin.woff2`,
 `/fonts/fraunces-latin.woff2`, `/fonts/instrument-sans-latin.woff2`) through an explicit
-allowlist; nothing else under `web/fonts/` is reachable. `POST /send` returns JSON when
+allowlist, plus the embedded clover favicon at `/favicon.svg` (linked from drop, display
+and wall pages); nothing else under `web/fonts/` is reachable. `POST /send` returns JSON when
 `Accept: application/json` (the browser form uses this) and still redirects to `/` as a
 no-JS fallback.
 
@@ -193,7 +216,8 @@ so colours survive a reload. Landing plays a brief accent ring and glow; evicted
 hidden notes fade out with a slight blur. The display waits for Caveat to load (1.8 s
 fallback) before replaying history, so the 3:2 box measurements use the real glyphs.
 The drop form is a cream paper composer card on a warm near-black desk backdrop
-(`#050505` with a low amber radial falloff and grain), with a Fraunces headline,
+(`#050505` with a low amber radial falloff and grain), headed “leave @lucky a note”
+(also the page `<title>`), with a Fraunces headline,
 **Instrument Sans** UI text and amber accents. Sending posts in the background with no
 reload and no query flag. Instead of a popup panel, the **whole cream composer card**
 folds into a paper dart: an overlay matched to the card's exact bounds, radius and paper

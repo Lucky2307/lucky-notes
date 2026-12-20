@@ -7,6 +7,7 @@
 //	                POST /send       save + push (JSON when Accept: application/json)
 //	                POST /api/mine/delete   hide one of this browser's notes
 //	8081 (display)  GET /            black kiosk page
+//	                GET /wall        scrollable message archive (private)
 //	                GET /api/feed    server-sent events
 //	                POST /api/admin/{blackout,hide,clear}   (loopback only)
 //
@@ -26,11 +27,13 @@ import (
 	"html/template"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,7 +42,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed web/*.html web/matter.min.js web/fonts/*.woff2
+//go:embed web/*.html web/matter.min.js web/fonts/*.woff2 web/favicon.svg
 var webFS embed.FS
 
 // Fonts are embedded and served by explicit name so the public listener never
@@ -51,14 +54,23 @@ var fontFiles = map[string]string{
 }
 
 const (
-	maxMessages = 200
-	pingEvery   = 20 * time.Second
-	holdMillis  = 12000 // how long a note stays on screen
+	maxLimit   = 200 // most messages a single /api/messages request may return
+	pingEvery  = 20 * time.Second
+	holdMillis = 12000 // how long a note stays on screen
 
 	// Anonymous per-browser identity: an opaque random token in an HttpOnly
 	// cookie; only its SHA-256 hash is written to messages.json.
 	ownerCookie    = "deck_anon"
 	ownerCookieAge = 365 * 24 * 60 * 60 // one year
+
+	// Send rate limiting (burst then cooldown). Per browser cookie is strict;
+	// per-IP is deliberately looser so a shared NAT / household still works.
+	rateWindow        = 20 * time.Second
+	ownerRateBurst    = 3
+	ownerRateCooldown = 30 * time.Second
+	ipRateBurst       = 10
+	ipRateCooldown    = 30 * time.Second
+	rateSweepAge      = 1 * time.Hour
 )
 
 var maxLen = 280
@@ -85,8 +97,9 @@ type Message struct {
 	Hidden    bool   `json:"hidden,omitempty"`
 }
 
-// storeFile is the on-disk shape. One small JSON file; atomic rewrite.
-// Owners maps a hashed browser token to the message IDs that browser sent.
+// storeFile is the on-disk shape. One JSON file; atomic rewrite. Messages are
+// kept indefinitely (no storage cap); Owners maps a hashed browser token to
+// the message IDs that browser sent.
 type storeFile struct {
 	NextID   int64              `json:"next_id"`
 	Blackout bool               `json:"blackout"`
@@ -137,8 +150,18 @@ func OpenStore(dir string) (*Store, error) {
 	return s, nil
 }
 
-// pruneOwnersLocked drops IDs that are no longer in the message store (trimmed
-// by the cap or removed by clear), and forgets owners with no messages left.
+// indexOfIDLocked returns the index of the message with id, or -1.
+// Message IDs are appended in increasing order, so binary search is safe.
+func (s *Store) indexOfIDLocked(id int64) int {
+	i := sort.Search(len(s.msgs), func(i int) bool { return s.msgs[i].ID >= id })
+	if i < len(s.msgs) && s.msgs[i].ID == id {
+		return i
+	}
+	return -1
+}
+
+// pruneOwnersLocked drops owner references to IDs that are no longer in the
+// message store (legacy/edited files after a previous capped version).
 func (s *Store) pruneOwnersLocked() {
 	if len(s.owners) == 0 {
 		return
@@ -196,10 +219,6 @@ func (s *Store) Add(body, owner string) (Message, error) {
 	m := Message{ID: s.nextID, Body: body, CreatedAt: time.Now().Unix()}
 	s.nextID++
 	s.msgs = append(s.msgs, m)
-	if len(s.msgs) > maxMessages {
-		s.msgs = append([]Message(nil), s.msgs[len(s.msgs)-maxMessages:]...)
-	}
-	s.pruneOwnersLocked()
 	if owner != "" {
 		if s.owners == nil {
 			s.owners = map[string][]int64{}
@@ -216,11 +235,33 @@ func (s *Store) Add(body, owner string) (Message, error) {
 func (s *Store) After(id int64) []Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	start := sort.Search(len(s.msgs), func(i int) bool { return s.msgs[i].ID > id })
 	out := make([]Message, 0, 4)
-	for _, m := range s.msgs {
-		if m.ID > id && !m.Hidden {
+	for _, m := range s.msgs[start:] {
+		if !m.Hidden {
 			out = append(out, m)
 		}
+	}
+	return out
+}
+
+// Recent returns the most recent visible messages (up to limit), oldest first.
+// It scans backward from the end so large histories cost O(limit + hidden tail)
+// instead of copying the whole store on every request.
+func (s *Store) Recent(limit int) []Message {
+	if limit < 1 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Message, 0, limit)
+	for i := len(s.msgs) - 1; i >= 0 && len(out) < limit; i-- {
+		if !s.msgs[i].Hidden {
+			out = append(out, s.msgs[i])
+		}
+	}
+	for l, r := 0, len(out)-1; l < r; l, r = l+1, r-1 {
+		out[l], out[r] = out[r], out[l]
 	}
 	return out
 }
@@ -233,27 +274,20 @@ func (s *Store) HideOwned(id int64, owner string) (bool, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	owned := false
-	for _, oid := range s.owners[owner] {
-		if oid == id {
-			owned = true
-			break
-		}
-	}
-	if !owned {
+	ids := s.owners[owner]
+	j := sort.Search(len(ids), func(i int) bool { return ids[i] >= id })
+	if j >= len(ids) || ids[j] != id {
 		return false, nil
 	}
-	for i := range s.msgs {
-		if s.msgs[i].ID != id {
-			continue
-		}
-		if s.msgs[i].Hidden {
-			return true, nil
-		}
-		s.msgs[i].Hidden = true
-		return true, s.saveLocked()
+	i := s.indexOfIDLocked(id)
+	if i < 0 {
+		return false, nil
 	}
-	return false, nil
+	if s.msgs[i].Hidden {
+		return true, nil
+	}
+	s.msgs[i].Hidden = true
+	return true, s.saveLocked()
 }
 
 // Owned returns this sender's visible messages, newest first.
@@ -267,16 +301,11 @@ func (s *Store) Owned(owner string) []Message {
 	if len(ids) == 0 {
 		return nil
 	}
-	visible := make(map[int64]Message, len(s.msgs))
-	for _, m := range s.msgs {
-		if !m.Hidden {
-			visible[m.ID] = m
-		}
-	}
 	out := make([]Message, 0, len(ids))
 	for i := len(ids) - 1; i >= 0; i-- {
-		if m, ok := visible[ids[i]]; ok {
-			out = append(out, m)
+		idx := s.indexOfIDLocked(ids[i])
+		if idx >= 0 && !s.msgs[idx].Hidden {
+			out = append(out, s.msgs[idx])
 		}
 	}
 	return out
@@ -294,17 +323,15 @@ func (s *Store) MaxID() int64 {
 func (s *Store) Hide(id int64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i := range s.msgs {
-		if s.msgs[i].ID != id {
-			continue
-		}
-		if s.msgs[i].Hidden {
-			return true, nil
-		}
-		s.msgs[i].Hidden = true
-		return true, s.saveLocked()
+	i := s.indexOfIDLocked(id)
+	if i < 0 {
+		return false, nil
 	}
-	return false, nil
+	if s.msgs[i].Hidden {
+		return true, nil
+	}
+	s.msgs[i].Hidden = true
+	return true, s.saveLocked()
 }
 
 func (s *Store) Clear() error {
@@ -375,12 +402,121 @@ func (h *Hub) Broadcast(e event) {
 	}
 }
 
+// --------------------------------------------------------------------- limiter
+
+type rateBucket struct {
+	count         int
+	windowStart   time.Time
+	cooldownUntil time.Time
+	lastSeen      time.Time
+}
+
+// Limiter is a tiny in-memory burst-then-cooldown limiter keyed by anonymous
+// browser owner hash and, as a fallback, client IP. State resets on restart.
+type Limiter struct {
+	mu      sync.Mutex
+	buckets map[string]*rateBucket
+	calls   int
+	now     func() time.Time
+}
+
+func NewLimiter() *Limiter {
+	return &Limiter{buckets: make(map[string]*rateBucket), now: time.Now}
+}
+
+func (l *Limiter) bucketLocked(key string) *rateBucket {
+	b := l.buckets[key]
+	if b == nil {
+		b = &rateBucket{}
+		l.buckets[key] = b
+	}
+	return b
+}
+
+func probeBucket(b *rateBucket, now time.Time) (bool, time.Duration) {
+	if now.Before(b.cooldownUntil) {
+		return false, b.cooldownUntil.Sub(now)
+	}
+	return true, 0
+}
+
+func commitBucket(b *rateBucket, now time.Time, burst int, window, cooldown time.Duration) {
+	b.lastSeen = now
+	if b.windowStart.IsZero() || now.Sub(b.windowStart) > window {
+		b.count = 0
+		b.windowStart = now
+	}
+	b.count++
+	if b.count >= burst {
+		b.cooldownUntil = now.Add(cooldown)
+		b.count = 0
+		b.windowStart = time.Time{}
+	}
+}
+
+func (l *Limiter) sweepLocked(now time.Time) {
+	l.calls++
+	if len(l.buckets) < 256 && l.calls%1024 != 0 {
+		return
+	}
+	for k, b := range l.buckets {
+		if now.Sub(b.lastSeen) > rateSweepAge {
+			delete(l.buckets, k)
+		}
+	}
+}
+
+// AllowSend checks both the browser-owner bucket and the IP bucket without
+// consuming either unless both allow the send. Denied calls still refresh
+// lastSeen on the buckets so active cooldowns are not swept away early.
+func (l *Limiter) AllowSend(ownerKey, ipKey string) (bool, time.Duration) {
+	if l == nil {
+		return true, 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	ob := l.bucketLocked(ownerKey)
+	ib := l.bucketLocked(ipKey)
+	ob.lastSeen = now
+	ib.lastSeen = now
+
+	if ok, retry := probeBucket(ob, now); !ok {
+		l.sweepLocked(now)
+		return false, retry
+	}
+	if ok, retry := probeBucket(ib, now); !ok {
+		l.sweepLocked(now)
+		return false, retry
+	}
+	commitBucket(ob, now, ownerRateBurst, rateWindow, ownerRateCooldown)
+	commitBucket(ib, now, ipRateBurst, rateWindow, ipRateCooldown)
+	l.sweepLocked(now)
+	return true, 0
+}
+
+func clientIP(r *http.Request) string {
+	ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))
+	if i := strings.IndexByte(ip, ','); i >= 0 {
+		ip = strings.TrimSpace(ip[:i])
+	}
+	if ip != "" {
+		return ip
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
 // --------------------------------------------------------------------- app
 
 type App struct {
-	store *Store
-	hub   *Hub
-	tmpl  *template.Template
+	store   *Store
+	hub     *Hub
+	tmpl    *template.Template
+	limiter *Limiter
 }
 
 type dropData struct {
@@ -493,6 +629,30 @@ func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	body = r.FormValue("body")
+	trimmed := strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+	if trimmed == "" {
+		fail(http.StatusBadRequest, "Say something first.")
+		return
+	}
+	if utf8.RuneCountInString(trimmed) > maxLen {
+		fail(http.StatusBadRequest, fmt.Sprintf("Keep it under %d characters.", maxLen))
+		return
+	}
+	if a.limiter != nil {
+		ownerKey := "owner:" + owner
+		if owner == "" {
+			ownerKey = "owner:ip:" + clientIP(r)
+		}
+		if ok, retry := a.limiter.AllowSend(ownerKey, "ip:"+clientIP(r)); !ok {
+			secs := int((retry + time.Second - 1) / time.Second)
+			if secs < 1 {
+				secs = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			fail(http.StatusTooManyRequests, fmt.Sprintf("Slow down — try again in %ds.", secs))
+			return
+		}
+	}
 	m, err := a.store.Add(body, owner)
 	switch {
 	case errors.Is(err, errEmpty):
@@ -518,6 +678,31 @@ func (a *App) handleDisplay(w http.ResponseWriter, r *http.Request) {
 	if err := a.tmpl.ExecuteTemplate(w, "display.html", nil); err != nil {
 		log.Printf("render display: %v", err)
 	}
+}
+
+func (a *App) handleWall(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := a.tmpl.ExecuteTemplate(w, "wall.html", nil); err != nil {
+		log.Printf("render wall: %v", err)
+	}
+}
+
+// handleFavicon serves the embedded clover site icon on both listeners.
+func (a *App) handleFavicon(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	raw, err := webFS.ReadFile("web/favicon.svg")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(raw)
 }
 
 // handleMatter serves the vendored physics engine (Matter.js, MIT) to the
@@ -623,15 +808,12 @@ func (a *App) handleMineDelete(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleMessages(w http.ResponseWriter, r *http.Request) {
 	limit := 40
 	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= maxMessages {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= maxLimit {
 			limit = n
 		}
 	}
 
-	msgs := a.store.After(0)
-	if len(msgs) > limit {
-		msgs = msgs[len(msgs)-limit:]
-	}
+	msgs := a.store.Recent(limit)
 	if msgs == nil {
 		msgs = []Message{}
 	}
@@ -773,7 +955,11 @@ func runServe() error {
 	if err != nil {
 		return err
 	}
-	app := &App{store: store, hub: NewHub(), tmpl: tmpl}
+	var limiter *Limiter
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("RATE_LIMIT")), "off") {
+		limiter = NewLimiter()
+	}
+	app := &App{store: store, hub: NewHub(), tmpl: tmpl, limiter: limiter}
 
 	pub := http.NewServeMux()
 	pub.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -789,6 +975,7 @@ func runServe() error {
 		app.handleDrop(w, r)
 	})
 	pub.HandleFunc("/fonts/", app.handleFont)
+	pub.HandleFunc("/favicon.svg", app.handleFavicon)
 	pub.HandleFunc("/api/mine", app.handleMine)
 	pub.HandleFunc("/api/mine/delete", app.handleMineDelete)
 	pub.HandleFunc("/matter.min.js", app.handleMatter)
@@ -809,10 +996,12 @@ func runServe() error {
 		}
 		app.handleDisplay(w, r)
 	})
+	disp.HandleFunc("/wall", app.handleWall)
 	disp.HandleFunc("/api/feed", app.handleFeed)
 	disp.HandleFunc("/api/messages", app.handleMessages)
 	disp.HandleFunc("/matter.min.js", app.handleMatter)
 	disp.HandleFunc("/fonts/", app.handleFont)
+	disp.HandleFunc("/favicon.svg", app.handleFavicon)
 	disp.HandleFunc("/api/admin/blackout", app.handleBlackout)
 	disp.HandleFunc("/api/admin/hide", app.handleHide)
 	disp.HandleFunc("/api/admin/clear", app.handleClear)
@@ -928,6 +1117,7 @@ env:
   DISPLAY_PORT=8081  display listener (loopback only)
   DATA_DIR=data      where messages.json lives
   MAX_LEN=280        message length cap
+  RATE_LIMIT=off     disable the /send burst/cooldown limiter
 `)
 }
 
