@@ -466,6 +466,19 @@
     -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 8' preserveAspectRatio='none'%3E%3Cpath d='M2 5 C 10 1, 16 7, 25 4 S 40 2, 47 5 S 58 6, 62 2' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 8' preserveAspectRatio='none'%3E%3Cpath d='M2 5 C 10 1, 16 7, 25 4 S 40 2, 47 5 S 58 6, 62 2' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
   }
+  .wall-note-time {
+    display: block;
+    margin-top: 5px;
+    color: rgba(36, 27, 19, .56);
+    font-family: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: clamp(9px, .3em, 12px);
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: .01em;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
 
   @keyframes rise {
     from { opacity: 0; transform: translateY(14px) scale(.985); }
@@ -1077,6 +1090,34 @@
       return Math.max(minF, Math.min(maxF, f));
     }
 
+    function timeAgo(unixSeconds, nowMs) {
+      var at = Number(unixSeconds);
+      if (!isFinite(at) || at <= 0) return '';
+      var sec = Math.floor(nowMs / 1000 - at);
+      if (sec < 45) return 'just now';
+      var mins = Math.floor(sec / 60);
+      if (mins < 60) return mins <= 1 ? 'a minute ago' : mins + ' minutes ago';
+      var hours = Math.floor(mins / 60);
+      if (hours < 24) return hours <= 1 ? 'an hour ago' : hours + ' hours ago';
+      var days = Math.floor(hours / 24);
+      if (days < 30) return days <= 1 ? 'a day ago' : days + ' days ago';
+      var months = Math.floor(days / 30);
+      if (months < 12) return months <= 1 ? 'a month ago' : months + ' months ago';
+      var years = Math.floor(days / 365);
+      return years <= 1 ? 'a year ago' : years + ' years ago';
+    }
+
+    function refreshNoteTimes() {
+      var els = document.querySelectorAll('.wall-note-time[data-at]');
+      var now = Date.now();
+      for (var i = 0; i < els.length; i++) {
+        var label = timeAgo(els[i].getAttribute('data-at'), now);
+        if (label && els[i].textContent !== label) els[i].textContent = label;
+      }
+    }
+
+    setInterval(refreshNoteTimes, 30000);
+
     function makeNote(m) {
       var el = document.createElement('div');
       el.className = 'wall-note';
@@ -1085,6 +1126,13 @@
       var p = document.createElement('p');
       p.textContent = m.body;
       el.appendChild(p);
+      if (m.created_at) {
+        var timeEl = document.createElement('span');
+        timeEl.className = 'wall-note-time';
+        timeEl.setAttribute('data-at', String(m.created_at));
+        timeEl.textContent = timeAgo(m.created_at, Date.now());
+        el.appendChild(timeEl);
+      }
       el.style.fontSize = fontFor(m.body.length) + 'px';
       el.style.visibility = 'hidden';
       stage.appendChild(el);

@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex, nofollow">
+<title>message archive</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+  @font-face {
+    font-family: "Caveat";
+    src: url("/fonts/caveat-latin.woff2") format("woff2");
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Fraunces";
+    src: url("/fonts/fraunces-latin.woff2") format("woff2");
+    font-weight: 300 700;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Instrument Sans";
+    src: url("/fonts/instrument-sans-latin.woff2") format("woff2");
+    font-weight: 400 600;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  :root {
+    --bg: #000;
+    --ink: #f2ebdd;
+    --dim: #978b7e;
+    --amber: #e8b27a;
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--ink);
+    font-family: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+    background: #000;
+    -webkit-font-smoothing: antialiased;
+    padding-bottom: 72px;
+  }
+
+  .view-switch {
+    position: fixed;
+    top: max(16px, env(safe-area-inset-top));
+    right: max(16px, env(safe-area-inset-right));
+    z-index: 30;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 999px;
+    border: 1px solid rgba(232, 178, 122, .42);
+    background: rgba(12, 10, 8, .78);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: .86rem;
+    font-weight: 560;
+    letter-spacing: .02em;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .7);
+    transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms ease;
+  }
+  .view-switch:hover {
+    background: rgba(30, 23, 17, .92);
+    border-color: rgba(232, 178, 122, .78);
+    color: #fff6e8;
+  }
+  .view-switch:active { transform: scale(.96); }
+  .view-switch:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+
+  .wall-head {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 72px 20px 18px;
+  }
+  h1 {
+    margin: 0;
+    font-family: "Fraunces", Georgia, "Times New Roman", serif;
+    font-weight: 430;
+    font-size: clamp(2.1rem, 6vw, 3rem);
+    line-height: 1.02;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+  }
+  h1 span { color: var(--amber); }
+  .wall-sub {
+    margin: 12px 0 0;
+    color: var(--dim);
+    font-size: .84rem;
+    letter-spacing: .015em;
+  }
+
+  .wall-main {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 0 20px;
+  }
+  .wall-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .wall-item {
+    --accent-rgb: 176, 106, 38;
+    margin: 0;
+    padding: 14px 18px;
+    border: 1px solid rgba(var(--accent-rgb), .6);
+    border-radius: 15px 11px 14px 12px / 12px 15px 10px 14px;
+    color: #241b13;
+    background:
+      repeating-linear-gradient(118deg, rgba(var(--accent-rgb), .10) 0 1px, transparent 1px 9px),
+      linear-gradient(180deg, rgba(255, 255, 255, .46), rgba(255, 255, 255, 0) 34%),
+      linear-gradient(180deg, rgba(var(--accent-rgb), .06), rgba(var(--accent-rgb), 0) 46%),
+      linear-gradient(180deg, rgba(251, 245, 232, .95), rgba(243, 234, 216, .95) 58%, rgba(234, 223, 202, .95));
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 251, 240, .45),
+      inset 0 0 14px rgba(122, 94, 58, .09),
+      0 9px 20px rgba(2, 4, 10, .55);
+    font-family: "Caveat", "Segoe Print", "Bradley Hand", cursive;
+    font-weight: 600;
+    font-size: clamp(1.25rem, 3.2vw, 1.65rem);
+    line-height: 1.25;
+    letter-spacing: 0;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .wall-item p { margin: 0; }
+  .wall-item-time {
+    display: block;
+    margin-top: 6px;
+    color: rgba(36, 27, 19, .56);
+    font-family: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: .72rem;
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: .01em;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .wall-empty {
+    margin: 48px 0 0;
+    color: var(--dim);
+    text-align: center;
+    font-size: .95rem;
+  }
+  .wall-empty[hidden] { display: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .view-switch { transition: none; }
+  }
+</style>
+</head>
+<body>
+<a class="view-switch" href="/" aria-label="Back to live wall"><span aria-hidden="true">←</span> live wall</a>
+
+<header class="wall-head">
+  <h1>message <span>archive</span></h1>
+  <p class="wall-sub" id="wallSub">loading recent notes…</p>
+</header>
+
+<main class="wall-main">
+  <ul class="wall-list" id="wallList" hidden></ul>
+  <p class="wall-empty" id="wallEmpty" hidden>no notes yet.</p>
+</main>
+
+<script>
+  (function () {
+    'use strict';
+
+    var MAX = 200;
+    var IDLE_SECONDS = {{.IdleSeconds}};
+    var list = document.getElementById('wallList');
+    var empty = document.getElementById('wallEmpty');
+    var sub = document.getElementById('wallSub');
+    var messages = [];
+
+    var ACCENTS = [
+      '176, 106, 38',
+      '96, 128, 84',
+      '176, 92, 104',
+      '84, 102, 158',
+      '176, 88, 52',
+    ];
+    function seeded(id) {
+      var t = (id * 2654435761) >>> 0;
+      return function () {
+        t = (t + 0x6D2B79F5) >>> 0;
+        var r = Math.imul(t ^ (t >>> 15), 1 | t);
+        r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+        return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    function accentFor(id) {
+      var r = seeded((Math.imul(id, 31) + 17) >>> 0)();
+      return ACCENTS[Math.floor(r * ACCENTS.length) % ACCENTS.length];
+    }
+
+    function timeAgo(unixSeconds, nowMs) {
+      var at = Number(unixSeconds);
+      if (!isFinite(at) || at <= 0) return '';
+      var sec = Math.floor(nowMs / 1000 - at);
+      if (sec < 45) return 'just now';
+      var mins = Math.floor(sec / 60);
+      if (mins < 60) return mins <= 1 ? 'a minute ago' : mins + ' minutes ago';
+      var hours = Math.floor(mins / 60);
+      if (hours < 24) return hours <= 1 ? 'an hour ago' : hours + ' hours ago';
+      var days = Math.floor(hours / 24);
+      if (days < 30) return days <= 1 ? 'a day ago' : days + ' days ago';
+      var months = Math.floor(days / 30);
+      if (months < 12) return months <= 1 ? 'a month ago' : months + ' months ago';
+      var years = Math.floor(days / 365);
+      return years <= 1 ? 'a year ago' : years + ' years ago';
+    }
+
+    function refreshWallTimes() {
+      var els = document.querySelectorAll('.wall-item-time[data-at]');
+      var now = Date.now();
+      for (var i = 0; i < els.length; i++) {
+        var label = timeAgo(els[i].getAttribute('data-at'), now);
+        if (label && els[i].textContent !== label) els[i].textContent = label;
+      }
+    }
+
+    setInterval(refreshWallTimes, 30000);
+
+    function render() {
+      var frag = document.createDocumentFragment();
+      for (var i = 0; i < messages.length; i++) {
+        var m = messages[i];
+        var li = document.createElement('li');
+        li.className = 'wall-item';
+        li.style.setProperty('--accent-rgb', accentFor(m.id));
+        var p = document.createElement('p');
+        p.textContent = m.body;
+        li.appendChild(p);
+        if (m.created_at) {
+          var time = document.createElement('span');
+          time.className = 'wall-item-time';
+          time.setAttribute('data-at', String(m.created_at));
+          time.textContent = timeAgo(m.created_at, Date.now());
+          li.appendChild(time);
+        }
+        frag.appendChild(li);
+      }
+      list.textContent = '';
+      list.appendChild(frag);
+      list.hidden = messages.length === 0;
+      empty.hidden = messages.length !== 0;
+      if (messages.length === 0) {
+        sub.textContent = 'no messages yet';
+      } else {
+        sub.textContent = 'last ' + messages.length + ' message' + (messages.length === 1 ? '' : 's') + ' · newest first';
+      }
+    }
+
+    var loading = false;
+    var pending = [];
+
+    function addMessage(m) {
+      for (var i = 0; i < messages.length; i++) {
+        if (messages[i].id === m.id) return;
+      }
+      messages.unshift(m);
+      if (messages.length > MAX) messages.length = MAX;
+      render();
+    }
+
+    function hideMessage(id) {
+      messages = messages.filter(function (m) { return m.id !== id; });
+      render();
+    }
+
+    function clearMessages() {
+      messages = [];
+      render();
+    }
+
+    function handleFeedEvent(type, data) {
+      if (loading) {
+        pending.push({ type: type, data: data });
+        return;
+      }
+      if (type === 'message') addMessage(data);
+      else if (type === 'hide') hideMessage(data);
+      else if (type === 'clear') clearMessages();
+    }
+
+    function flushPending() {
+      var queued = pending;
+      pending = [];
+      for (var i = 0; i < queued.length; i++) {
+        handleFeedEvent(queued[i].type, queued[i].data);
+      }
+    }
+
+    function connectFeed() {
+      if (!window.EventSource) return;
+      var es = new EventSource('/api/feed');
+      var opened = false;
+
+      es.addEventListener('open', function () {
+        if (opened) load(true); // reconnect: refresh hides/clears too
+        else opened = true;
+      });
+      es.addEventListener('message', function (e) {
+        var m;
+        try { m = JSON.parse(e.data); } catch (err) { return; }
+        if (!m || typeof m.body !== 'string') return;
+        handleFeedEvent('message', m);
+      });
+      es.addEventListener('hide', function (e) {
+        var id;
+        try { id = JSON.parse(e.data).id; } catch (err) { return; }
+        handleFeedEvent('hide', id);
+      });
+      es.addEventListener('clear', function () {
+        handleFeedEvent('clear', null);
+      });
+    }
+
+    function load(resync) {
+      loading = true;
+      pending = [];
+      fetch('/api/messages?limit=' + MAX, { cache: 'no-store' })
+        .then(function (r) {
+          if (!r.ok) throw new Error('bad response');
+          return r.json();
+        })
+        .then(function (data) {
+          var arr = Array.isArray(data) ? data : [];
+          // API returns oldest first; the archive shows newest first and caps
+          // at the last 200 messages.
+          messages = arr.slice().reverse().slice(0, MAX);
+          loading = false;
+          render();
+          flushPending();
+          if (!resync) connectFeed();
+        })
+        .catch(function () {
+          loading = false;
+          flushPending();
+          if (resync) return;
+          list.hidden = true;
+          empty.hidden = false;
+          empty.textContent = "couldn't load the archive.";
+          sub.textContent = 'try reloading the page';
+        });
+    }
+
+    // The archive is a deliberate view, not a screensaver target: after the
+    // same idle period as the live wall, return to / so it can take over.
+    if (IDLE_SECONDS > 0) {
+      var idleTimer = 0;
+      function armIdle() {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(function () { location.href = '/'; }, IDLE_SECONDS * 1000);
+      }
+      ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'wheel', 'scroll'].forEach(function (ev) {
+        window.addEventListener(ev, armIdle, { passive: true, capture: true });
+      });
+      armIdle();
+    }
+
+    load();
+  })();
+</script>
+</body>
+</html>

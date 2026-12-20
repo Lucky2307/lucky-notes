@@ -233,7 +233,9 @@ stars under `prefers-reduced-motion`). Notes are
 hatching, a small hand-drawn swash under the text, paper-grain shading, soft shadow,
 **Caveat** dark-ink handwriting and one deep colored-pencil accent per note (amber,
 sage, dusty rose, periwinkle, terracotta) picked deterministically from the message id
-so colours survive a reload. Landing plays a brief accent ring and glow; evicted or
+so colours survive a reload. Each note also has a small right-aligned relative timestamp
+at its bottom-right corner (just now, a minute ago, 3 hours ago, 2 days ago, …), derived
+from `created_at` and refreshed every 30 s. Landing plays a brief accent ring and glow; evicted or
 hidden notes fade out with a slight blur. The display waits for Caveat to load (1.8 s
 fallback) before replaying history, so the 3:2 box measurements use the real glyphs.
 The drop form is a cream paper composer card on a warm near-black desk backdrop
