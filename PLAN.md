@@ -235,7 +235,9 @@ hatching, a small hand-drawn swash under the text, paper-grain shading, soft sha
 sage, dusty rose, periwinkle, terracotta) picked deterministically from the message id
 so colours survive a reload. Each note also has a small right-aligned relative timestamp
 at its bottom-right corner (just now, a minute ago, 3 hours ago, 2 days ago, …), derived
-from `created_at` and refreshed every 30 s. Landing plays a brief accent ring and glow; evicted or
+from `created_at` and refreshed every 30 s; notes aged 3 hours or less carry a pulsing
+accent-colored glow (`.note.fresh::before`), which drops off automatically once they
+age past 3 hours. Landing plays a brief accent ring and glow; evicted or
 hidden notes fade out with a slight blur. The display waits for Caveat to load (1.8 s
 fallback) before replaying history, so the 3:2 box measurements use the real glyphs.
 The drop form is a cream paper composer card on a warm near-black desk backdrop

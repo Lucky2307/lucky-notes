@@ -396,10 +396,27 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
+  /* Notes posted within the last three hours pulse with a soft accent glow. */
+  .note.fresh::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow:
+      0 0 12px 2px rgba(var(--accent-rgb), .55),
+      0 0 30px 8px rgba(var(--accent-rgb), .28);
+    animation: freshPulse 2.4s ease-in-out infinite;
+  }
+  @keyframes freshPulse {
+    0%, 100% { opacity: .35; transform: scale(1); }
+    50% { opacity: 1; transform: scale(1.045); }
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .note, #stage, #sky, .view-switch, .saver, .saver-layer { transition: none; }
     .note::after { display: none; }
+    .note.fresh::before { animation: none; opacity: .85; }
     .note.imploding { animation: none; opacity: 0; }
     .star { animation: none; opacity: var(--hi, .8); }
     .shoot { display: none; }
@@ -444,6 +461,7 @@
     var IMPLODE_MS = 400;         // ms the implosion animation runs before DOM removal
     var CROSSFADE_MS = 800;       // keep in sync with .saver-layer transition
     var WAKE_FADE_MS = 450;       // keep in sync with .saver transition
+    var FRESH_MS = 3 * 60 * 60 * 1000; // notes this young pulse to show they are recent
 
     var vw = window.innerWidth;
     var vh = window.innerHeight;
@@ -641,6 +659,23 @@
       return years <= 1 ? 'a year ago' : years + ' years ago';
     }
 
+    function isFresh(createdAt, nowMs) {
+      var at = Number(createdAt);
+      if (!isFinite(at) || at <= 0) return false;
+      return nowMs - at * 1000 <= FRESH_MS;
+    }
+
+    function refreshFreshness() {
+      var now = Date.now();
+      for (var i = 0; i < notes.length; i++) {
+        var n = notes[i];
+        var fresh = isFresh(n.createdAt, now);
+        if (fresh !== n.el.classList.contains('fresh')) {
+          n.el.classList.toggle('fresh', fresh);
+        }
+      }
+    }
+
     function refreshNoteTimes() {
       var els = document.querySelectorAll('.note-time[data-at]');
       var now = Date.now();
@@ -650,11 +685,15 @@
       }
     }
 
-    setInterval(refreshNoteTimes, 30000);
+    setInterval(function () {
+      refreshNoteTimes();
+      refreshFreshness();
+    }, 30000);
 
     function makeNote(m) {
       var el = document.createElement('div');
       el.className = 'note';
+      if (isFresh(m.created_at, Date.now())) el.classList.add('fresh');
       el.style.setProperty('--accent-rgb', accentFor(m.id));
 
       var p = document.createElement('p');
@@ -815,7 +854,7 @@
       });
       Composite.add(world, body);
 
-      var note = { id: m.id, body: body, el: made.el, w: w, h: h };
+      var note = { id: m.id, body: body, el: made.el, w: w, h: h, createdAt: m.created_at };
       notes.push(note);
       seen[m.id] = true;
       return note;
