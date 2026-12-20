@@ -503,8 +503,7 @@
         autocapitalize="sentences"
         spellcheck="false"
         enterkeyhint="send"
-        required
-        autofocus>{{.Body}}</textarea>
+        required>{{.Body}}</textarea>
 
       <div class="row">
         <span class="count" id="count">0 / {{.MaxLen}}</span>
@@ -781,7 +780,6 @@
         paper.classList.remove('is-flying');
         hint.classList.remove('err');
         showHintTips();
-        ta.focus();
         if (window.refreshPersonalWall) window.refreshPersonalWall();
       }, TOTAL + 120);
       return true;
@@ -817,7 +815,6 @@
         hint.textContent = 'folding it up…';
       } else {
         showHintTips();
-        ta.focus();
         if (window.refreshPersonalWall) window.refreshPersonalWall();
       }
     }
@@ -828,7 +825,6 @@
       sync();
     });
     sync();
-    ta.focus();
 
     // Ctrl/Cmd+Enter sends; plain Enter makes a newline.
     ta.addEventListener('keydown', function (e) {
@@ -881,7 +877,6 @@
         hint.classList.add('err');
         hint.textContent = (err && err.message) ? err.message : "Couldn't send that. Try again.";
         sync();
-        ta.focus();
       });
     });
   })();

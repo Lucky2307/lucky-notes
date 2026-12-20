@@ -254,7 +254,9 @@ the exact flight path (including the loop) and a masked stroke-reveal animation 
 time/arc-length frames as the plane) extends it right up to the plane’s centre as it
 flies, so it behaves like a pencil tracing behind the plane. After the flight ends the
 complete trace stays in place and simply fades out over ~0.65 s. Afterwards the cleared composer returns
-with a soft ~0.8 s fade-in and refocuses the textarea. A
+with a soft ~0.8 s fade-in and leaves focus alone: there is no autofocus or programmatic
+`focus()`, so the text box is only focused when the user taps it and mobile keyboards
+do not pop up on load or after sending. A
 screen-reader-only status announces the send, while validation errors appear inline in
 the hint line. After the plane lands (or when existing notes load), the hint line
 becomes two short tips: “drag a note to move it around” and “hold a note still for 2
