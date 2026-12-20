@@ -273,6 +273,16 @@
     object-fit: contain;
     filter: brightness(.72) saturate(.94);
   }
+  /* Photos slowly push in over their whole slide; videos stay still. */
+  .saver-slide.saver-image .saver-fg {
+    transform-origin: center center;
+    animation: saverPhotoZoom var(--saver-zoom-ms, 10000ms) linear both;
+    will-change: transform;
+  }
+  @keyframes saverPhotoZoom {
+    from { transform: scale(1); }
+    to { transform: scale(1.07); }
+  }
 
   /* Each note is a 3:2 paper tile in the physics world. JS sets font-size,
      tile width and the accent color; the transform comes from the rigid
@@ -415,6 +425,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .note, #stage, #sky, .view-switch, .saver, .saver-layer { transition: none; }
+    .saver-slide.saver-image .saver-fg { animation: none; }
     .note::after { display: none; }
     .note.fresh::before { animation: none; opacity: .85; }
     .note.imploding { animation: none; opacity: 0; }
@@ -1488,6 +1499,8 @@
         fg.src = item.url;
         bg.src = item.url;
       } else {
+        el.classList.add('saver-image');
+        el.style.setProperty('--saver-zoom-ms', saverImageMs + 'ms');
         bg = document.createElement('img');
         bg.className = 'saver-media saver-bg';
         bg.alt = '';

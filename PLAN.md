@@ -99,21 +99,24 @@ Only after v0 has been used for a few days.
 
 ## v2 — the idle screensaver
 
-The live wall becomes a shuffled, dimmed slideshow from a flat `media/` folder after
-**2 minutes** with no touch and no new notes (`IDLE_SECONDS=120`, `0` disables).
-Photos and videos are dropped straight into `./media` (mounted read-only at `/media`
-in Docker; `MEDIA_DIR`). Browser-native formats only — `.jpg .jpeg .jfif .png .webp
-.gif .avif` and `.mp4 .webm .m4v .mov` — with no transcoding and no extra media tooling.
-The display listener alone serves `/api/media` (config + items, **rescanned on every
-activation** so new files show up without a restart) and `/media/<name>`
-(`http.ServeContent` with Range support for video, allowed extensions, flat names,
-no dotfiles/symlinks/subdirectories). Nothing is embedded; missing or empty folder
-means the screensaver never starts. Needs the GPU `render,video` fix for smooth video.
+The live wall becomes a shuffled, dimmed slideshow from `media/` (including subfolders,
+walked recursively) after **2 minutes** with no touch and no new notes
+(`IDLE_SECONDS=120`, `0` disables). Photos and videos are dropped straight into
+`./media` or any subfolder (mounted read-only at `/media` in Docker; `MEDIA_DIR`).
+Browser-native formats only — `.jpg .jpeg .jfif .png .webp .gif .avif` and
+`.mp4 .webm .m4v .mov` — with no transcoding and no extra media tooling. The display
+listener alone serves `/api/media` (config + items, **rescanned on every activation** so
+new files show up without a restart) and `/media/<relative/path>`
+(`http.ServeContent` with Range support for video, allowed extensions, plain non-hidden
+path segments, resolved path kept inside the media folder, no symlinks). Nothing is
+embedded; missing or empty folder means the screensaver never starts. Needs the GPU
+`render,video` fix for smooth video.
 
 Images hold **10 s** (`IMAGE_SECONDS=10`) and videos hold **30 s** (`VIDEO_SECONDS=30`)
 with an ~0.8 s crossfade, a shuffle
 bag with no immediate repeats, and media shown **contained over a blurred, dimmed
-cover copy of itself** (a second muted `<video>` clone for videos; plain letterbox
+cover copy of itself** (photos slowly zoom in from 1× to 1.07× over their slide;
+videos stay static) (a second muted `<video>` clone for videos; plain letterbox
 if that cannot play). Only the active slide is loaded/playing. Videos are muted and
 `playsinline`; longer than 30 s picks a random start offset in `[0, duration − 30]`
 and stops at the slot end, shorter ones loop to fill the slot. A slide that fails

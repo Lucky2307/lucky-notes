@@ -765,9 +765,9 @@ func (a *App) handleWall(w http.ResponseWriter, r *http.Request) {
 
 // ------------------------------------------------------------- screensaver media
 
-// Browser-native formats only: the server never transcodes, it just lists a
-// flat media folder and streams files to the kiosk. The public listener never
-// exposes either route.
+// Browser-native formats only: the server never transcodes, it walks the media
+// folder (including subfolders) and streams files to the kiosk. The public
+// listener never exposes either route.
 var mediaKindByExt = map[string]string{
 	".jpg":  "image",
 	".jpeg": "image",
@@ -809,40 +809,63 @@ type mediaList struct {
 	Items        []mediaItem `json:"items"`
 }
 
-// scanMedia lists the flat media folder on every call so files dropped in
-// while the server is running show up on the next screensaver activation.
+// scanMedia walks the media folder (including subdirectories) on every call
+// so files and folders dropped in while the server is running show up on the
+// next screensaver activation. Hidden files/directories, symlinks, and
+// unsupported extensions are skipped.
 func (a *App) scanMedia() []mediaItem {
 	items := []mediaItem{}
 	if a.mediaDir == "" {
 		return items
 	}
-	entries, err := os.ReadDir(a.mediaDir)
-	if err != nil {
-		return items
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	_ = filepath.WalkDir(a.mediaDir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
+		if p == a.mediaDir {
+			return nil
 		}
-		kind, ok := mediaKindByExt[strings.ToLower(filepath.Ext(name))]
-		if !ok {
-			continue
+		if strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
-		info, err := entry.Info()
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
 		if err != nil || !info.Mode().IsRegular() {
-			continue
+			return nil
+		}
+		rel, err := filepath.Rel(a.mediaDir, p)
+		if err != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		kind, ok := mediaKindByExt[strings.ToLower(filepath.Ext(relSlash))]
+		if !ok {
+			return nil
 		}
 		items = append(items, mediaItem{
-			Name: name,
-			URL:  "/media/" + url.PathEscape(name),
+			Name: relSlash,
+			URL:  "/media/" + escapeMediaPath(relSlash),
 			Kind: kind,
 		})
-	}
+		return nil
+	})
 	return items
+}
+
+func escapeMediaPath(relSlash string) string {
+	parts := strings.Split(relSlash, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
 }
 
 func (a *App) handleMediaList(w http.ResponseWriter, r *http.Request) {
@@ -859,10 +882,11 @@ func (a *App) handleMediaList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleMediaFile streams one file from the media folder with Range support
-// (needed for video). Names are flat, cannot start with a dot, and must carry
-// an allowed extension; symlinks and anything that is not a regular file are
-// refused.
+// handleMediaFile streams one file from the media folder (including nested
+// directories) with Range support (needed for video). Every path segment must
+// be a plain non-hidden name with no traversal; the resolved file must stay
+// inside the media folder, and must carry an allowed extension and be a
+// regular file (symlinks are refused).
 func (a *App) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -874,23 +898,45 @@ func (a *App) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimPrefix(r.URL.Path, "/media/")
-	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") ||
-		strings.ContainsAny(name, "/\\\x00") || filepath.Base(name) != name {
+	if name == "" {
 		http.NotFound(w, r)
 		return
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") ||
+			strings.ContainsAny(seg, "\\\x00") || filepath.VolumeName(seg) != "" || filepath.IsAbs(seg) {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	ctype, ok := mediaTypeByExt[strings.ToLower(filepath.Ext(name))]
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	full := filepath.Join(a.mediaDir, name)
+	full := filepath.Join(a.mediaDir, filepath.FromSlash(name))
 	info, err := os.Lstat(full)
 	if err != nil || !info.Mode().IsRegular() {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := os.Open(full)
+	rootReal, err := filepath.EvalSymlinks(a.mediaDir)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	fullReal, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	rel, err := filepath.Rel(rootReal, fullReal)
+	if err != nil || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(fullReal)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -1454,7 +1500,7 @@ env:
   DATA_DIR=data      where messages.json lives
   MAX_LEN=280        message length cap
   RATE_LIMIT=off     disable the /send burst/cooldown limiter
-  MEDIA_DIR / MEDIA_HOST_PATH=media  photos/videos folder for the screensaver
+  MEDIA_DIR / MEDIA_HOST_PATH=media  photos/videos folder (subfolders allowed)
   IDLE_SECONDS=120   idle time before the screensaver starts (0 disables)
   IMAGE_SECONDS=10   how long each image stays up
   VIDEO_SECONDS=30   how long each video stays up

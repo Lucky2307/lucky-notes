@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -239,6 +240,84 @@ func TestHubEvictsStalledSubscriber(t *testing.T) {
 	}
 	h.Unsubscribe(ch) // must be a harmless no-op after eviction
 	h.Broadcast(event{name: "message", data: "after"})
+}
+
+func TestScanAndServeNestedMedia(t *testing.T) {
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "album one", "inner")
+	if err := os.MkdirAll(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("root.png", "root-bytes")
+	write("album one/inner/pic.jpg", "nested-bytes")
+	write("album one/clip.WEBM", "video-bytes")
+	write("album one/notes.txt", "ignored")
+	write(".hidden/secret.png", "hidden-dir")
+	write(".dot.png", "hidden-file")
+
+	a := &App{mediaDir: dir}
+	items := a.scanMedia()
+	got := map[string]mediaItem{}
+	for _, it := range items {
+		got[it.Name] = it
+	}
+	if len(items) != 3 {
+		t.Fatalf("expected 3 media items, got %d: %+v", len(items), items)
+	}
+	if it, ok := got["album one/inner/pic.jpg"]; !ok || it.Kind != "image" || it.URL != "/media/album%20one/inner/pic.jpg" {
+		t.Fatalf("nested image item wrong: %+v", got["album one/inner/pic.jpg"])
+	}
+	if it, ok := got["album one/clip.WEBM"]; !ok || it.Kind != "video" || it.URL != "/media/album%20one/clip.WEBM" {
+		t.Fatalf("nested video item wrong: %+v", got["album one/clip.WEBM"])
+	}
+	if _, ok := got["root.png"]; !ok {
+		t.Fatalf("root media item missing: %+v", items)
+	}
+
+	for _, tc := range []struct {
+		path string
+		code int
+		body string
+		ct   string
+	}{
+		{"/media/album%20one/inner/pic.jpg", http.StatusOK, "nested-bytes", "image/jpeg"},
+		{"/media/root.png", http.StatusOK, "root-bytes", "image/png"},
+		{"/media/album%20one/clip.WEBM", http.StatusOK, "video-bytes", "video/webm"},
+		{"/media/album%20one/notes.txt", http.StatusNotFound, "", ""},
+		{"/media/.hidden/secret.png", http.StatusNotFound, "", ""},
+		{"/media/album%20one/../root.png", http.StatusNotFound, "", ""},
+		{"/media/album%20one/inner/../../root.png", http.StatusNotFound, "", ""},
+		{"/media/album%20one/inner/", http.StatusNotFound, "", ""},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		w := httptest.NewRecorder()
+		a.handleMediaFile(w, r)
+		res := w.Result()
+		raw, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != tc.code {
+			t.Errorf("%s: status %d, want %d", tc.path, res.StatusCode, tc.code)
+			continue
+		}
+		if tc.code == http.StatusOK {
+			if string(raw) != tc.body {
+				t.Errorf("%s: body %q, want %q", tc.path, raw, tc.body)
+			}
+			if got := res.Header.Get("Content-Type"); got != tc.ct {
+				t.Errorf("%s: content-type %q, want %q", tc.path, got, tc.ct)
+			}
+		}
+	}
 }
 
 func TestAdminRequestAllowed(t *testing.T) {
