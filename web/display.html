@@ -205,6 +205,75 @@
   }
   body.curtain #stage { opacity: 0; }
 
+  /* Idle screensaver: a full-screen overlay above the live pile. The pile and
+     its SSE feed stay alive underneath. Each slide is shown contained over a
+     blurred, dimmed cover copy of itself so photos and videos never crop; the
+     two layers crossfade. */
+  .saver {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    overflow: hidden;
+    background: #000;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 450ms ease, visibility 0s linear 450ms;
+  }
+  .saver.show {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 450ms ease, visibility 0s;
+  }
+  body.curtain .saver {
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+    transition: none;
+  }
+  .saver-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    overflow: hidden;
+    background: #000;
+    opacity: 0;
+    transition: opacity 800ms ease;
+    will-change: opacity;
+  }
+  .saver-layer.on { opacity: 1; z-index: 2; }
+  .saver-slide {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: #000;
+  }
+  .saver-slide::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, .34) 100%);
+  }
+  .saver-media {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    border: 0;
+  }
+  .saver-bg {
+    object-fit: cover;
+    filter: blur(36px) brightness(.38) saturate(.85);
+    transform: scale(1.14);
+  }
+  .saver-fg {
+    object-fit: contain;
+    filter: brightness(.72) saturate(.94);
+  }
+
   /* Each note is a 3:2 paper tile in the physics world. JS sets font-size,
      tile width and the accent color; the transform comes from the rigid
      body. Text is dark ink with a colored-pencil accent; the paper is
@@ -316,7 +385,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .note, #stage, #sky, .view-switch { transition: none; }
+    .note, #stage, #sky, .view-switch, .saver, .saver-layer { transition: none; }
     .note::after { display: none; }
     .note.imploding { animation: none; opacity: 0; }
     .star { animation: none; opacity: var(--hi, .8); }
@@ -327,6 +396,10 @@
 <body>
 <div id="sky" aria-hidden="true"></div>
 <div id="stage"></div>
+<div id="saver" class="saver" aria-hidden="true">
+  <div class="saver-layer" id="saverLayerA"></div>
+  <div class="saver-layer" id="saverLayerB"></div>
+</div>
 <a class="view-switch" href="/wall" aria-label="Open message archive">archive <span aria-hidden="true">→</span></a>
 
 <script src="/matter.min.js"></script>
@@ -356,6 +429,8 @@
     var HOLD_DELETE = 2000;       // ms of holding still before it implodes
     var HOLD_SLOP = 10;           // px the pointer may drift and still count as held
     var IMPLODE_MS = 400;         // ms the implosion animation runs before DOM removal
+    var CROSSFADE_MS = 800;       // keep in sync with .saver-layer transition
+    var WAKE_FADE_MS = 450;       // keep in sync with .saver transition
 
     var vw = window.innerWidth;
     var vh = window.innerHeight;
@@ -410,6 +485,25 @@
     var blackout = false;
     var loading = false;
     var missed = [];      // messages that arrived while a history fetch was in flight
+
+    // Idle screensaver state (media list/config come from /api/media on the
+    // display listener; nothing here touches the public side).
+    var saver = document.getElementById('saver');
+    var saverLayers = [document.getElementById('saverLayerA'), document.getElementById('saverLayerB')];
+    var saverOn = false;
+    var saverGen = 0;
+    var saverCurLayer = -1;
+    var saverBag = [];
+    var saverLast = '';
+    var saverBad = {};
+    var saverItems = [];
+    var saverIdleMs = 120000;
+    var saverSlideMs = 30000;
+    var saverConfigLoaded = false;
+    var saverSlideTimer = 0;
+    var warmImg = null;
+    var idleTimer = 0;
+    var activitySeq = 0;
 
     var raf = 0;
     var lastT = 0;
@@ -766,6 +860,7 @@
         return;
       }
       clearHold();
+      noteActivity();
       dragging = ev.body;
       var n = noteFor(ev.body);
       if (n) {
@@ -789,6 +884,7 @@
       dragging = null;
       document.body.classList.remove('dragging');
       wakeAll();
+      noteActivity();
       start();
     });
     // The render loop sleeps once the pile is still, so a press on the stage
@@ -797,10 +893,12 @@
     // fresh press also re-arms grabbing after an implosion swallowed one.
     stage.addEventListener('mousedown', function () {
       dragSuppressed = false;
+      noteActivity();
       start();
     });
     stage.addEventListener('touchstart', function () {
       dragSuppressed = false;
+      noteActivity();
       start();
     }, { passive: true });
     // Fallback for a release that lands outside the stage (or gets lost on
@@ -809,6 +907,7 @@
     // unchanged.
     function pointerReleased() {
       if (mouse.button !== -1) mouse.button = -1;
+      noteActivity();
       start();
     }
     window.addEventListener('mouseup', pointerReleased);
@@ -818,6 +917,7 @@
       if (dragging) releaseDrag();
       dragSuppressed = false;
       mouse.button = -1;
+      noteActivity();
       start();
     });
 
@@ -927,7 +1027,7 @@
     }
 
     function takeNext(now) {
-      if (active || evicting || dragging || blackout || !queue.length) return;
+      if (active || evicting || dragging || blackout || saverOn || !queue.length) return;
       // Drop the next note only once the pile has come to rest (or after a
       // long wait, so a jittering body can never jam the queue).
       if (anyAwake() && now - activeEnd < 6000) return;
@@ -1056,13 +1156,352 @@
           missed = [];
           for (var i = 0; i < pending.length; i++) onMessage(pending[i]);
           start();
+          noteActivity();
         })
         .catch(function () {
           loading = false;
           missed = [];
           start();
+          noteActivity();
         });
     }
+
+    // ---- idle screensaver ----------------------------------------------------
+
+    function isBusy() {
+      return !!(dragging || active || queue.length || evicting || hold ||
+        mouse.button === 0 || anyAwake());
+    }
+
+    function applyMediaData(data) {
+      if (!data) return false;
+      var idleSec = Number(data.idleSeconds);
+      var slideSec = Number(data.slideSeconds);
+      saverIdleMs = (isFinite(idleSec) && idleSec >= 0) ? idleSec * 1000 : 120000;
+      saverSlideMs = (isFinite(slideSec) && slideSec > 0) ? slideSec * 1000 : 30000;
+      saverItems = Array.isArray(data.items) ? data.items.filter(function (it) {
+        return it && typeof it.url === 'string' && typeof it.name === 'string' &&
+          (it.kind === 'image' || it.kind === 'video');
+      }) : [];
+      saverConfigLoaded = true;
+      return true;
+    }
+
+    function loadSaverConfig() {
+      fetch('/api/media', { cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('bad response'); return r.json(); })
+        .then(function (data) {
+          applyMediaData(data);
+          resetIdle();
+        })
+        .catch(function () {
+          setTimeout(loadSaverConfig, 30000);
+        });
+    }
+
+    function resetIdle() {
+      clearTimeout(idleTimer);
+      idleTimer = 0;
+      activitySeq++;
+      if (saverOn || blackout || !saverConfigLoaded || saverIdleMs <= 0) return;
+      idleTimer = setTimeout(maybeEnterSaver, saverIdleMs);
+    }
+
+    function noteActivity() {
+      resetIdle();
+    }
+
+    function maybeEnterSaver() {
+      idleTimer = 0;
+      if (saverOn || blackout || loading || !saverConfigLoaded || saverIdleMs <= 0) return;
+      if (isBusy()) {
+        idleTimer = setTimeout(maybeEnterSaver, 1000);
+        return;
+      }
+      var seq = activitySeq;
+      // Rescan the media folder on every activation so files dropped in while
+      // the server is running appear without a restart.
+      fetch('/api/media', { cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('bad response'); return r.json(); })
+        .then(function (data) {
+          if (seq !== activitySeq || saverOn || blackout || loading) return;
+          applyMediaData(data);
+          if (saverIdleMs <= 0) return;
+          if (isBusy()) { resetIdle(); return; }
+          if (!saverItems.length) { resetIdle(); return; }
+          startSaver();
+        })
+        .catch(function () {
+          if (seq === activitySeq && !saverOn && !blackout) resetIdle();
+        });
+    }
+
+    function shuffle(list) {
+      for (var i = list.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var t = list[i]; list[i] = list[j]; list[j] = t;
+      }
+      return list;
+    }
+
+    function allMediaBad() {
+      for (var i = 0; i < saverItems.length; i++) {
+        if (!saverBad[saverItems[i].name]) return false;
+      }
+      return true;
+    }
+
+    function nextMediaItem() {
+      while (true) {
+        if (!saverBag.length) {
+          saverBag = shuffle(saverItems.slice());
+          if (saverBag.length > 1 && saverBag[saverBag.length - 1].name === saverLast) {
+            var t = saverBag[saverBag.length - 1];
+            saverBag[saverBag.length - 1] = saverBag[0];
+            saverBag[0] = t;
+          }
+        }
+        while (saverBag.length) {
+          var it = saverBag.pop();
+          if (!saverBad[it.name]) {
+            saverLast = it.name;
+            return it;
+          }
+        }
+        if (allMediaBad()) return null;
+      }
+    }
+
+    function warmNextMedia() {
+      if (!saverBag.length) return;
+      var it = saverBag[saverBag.length - 1];
+      if (it && it.kind === 'image' && !saverBad[it.name]) {
+        warmImg = new Image();
+        warmImg.src = it.url;
+      }
+    }
+
+    function playMuted(v) {
+      var p;
+      try { p = v.play(); } catch (e) { return; }
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    }
+
+    function pauseVideos(root) {
+      if (!root) return;
+      var vids = root.querySelectorAll('video');
+      for (var i = 0; i < vids.length; i++) {
+        try { vids[i].pause(); } catch (e) {}
+      }
+    }
+
+    function clearLayer(layer) {
+      if (!layer) return;
+      var vids = layer.querySelectorAll('video');
+      for (var i = 0; i < vids.length; i++) {
+        try { vids[i].pause(); } catch (e) {}
+        vids[i].removeAttribute('src');
+        try { vids[i].load(); } catch (e) {}
+      }
+      layer.textContent = '';
+      layer.classList.remove('on');
+      layer.style.zIndex = '';
+    }
+
+    function slideFailed(item, gen) {
+      saverBad[item.name] = true;
+      if (gen !== saverGen || !saverOn) return;
+      clearTimeout(saverSlideTimer);
+      saverSlideTimer = setTimeout(function () {
+        if (gen === saverGen && saverOn) showNextSlide();
+      }, 300);
+    }
+
+    function buildSlide(item, gen) {
+      var el = document.createElement('div');
+      el.className = 'saver-slide';
+      var bg, fg;
+      if (item.kind === 'video') {
+        bg = document.createElement('video');
+        bg.className = 'saver-media saver-bg';
+        bg.muted = true;
+        bg.defaultMuted = true;
+        bg.playsInline = true;
+        bg.setAttribute('muted', '');
+        bg.setAttribute('playsinline', '');
+        bg.setAttribute('aria-hidden', 'true');
+        bg.preload = 'auto';
+        fg = document.createElement('video');
+        fg.className = 'saver-media saver-fg';
+        fg.muted = true;
+        fg.defaultMuted = true;
+        fg.playsInline = true;
+        fg.setAttribute('muted', '');
+        fg.setAttribute('playsinline', '');
+        fg.setAttribute('disablepictureinpicture', '');
+        fg.preload = 'auto';
+        el.appendChild(bg);
+        el.appendChild(fg);
+
+        var slot = saverSlideMs / 1000;
+        var startAt = null;
+        var fgStarted = false;
+        var bgStarted = false;
+
+        function startForeground() {
+          if (fgStarted) return;
+          if (gen !== saverGen || !saverOn) return;
+          fgStarted = true;
+          var d = fg.duration;
+          if (isFinite(d) && d > slot) startAt = Math.random() * (d - slot);
+          else startAt = 0;
+          if (isFinite(d) && d <= slot) fg.loop = true;
+          if (startAt > 0) {
+            try { fg.currentTime = startAt; } catch (e) {}
+          }
+          playMuted(fg);
+          startBackground();
+        }
+        function startBackground() {
+          if (bgStarted || startAt === null) return;
+          if (gen !== saverGen || !saverOn) return;
+          if (bg.readyState < 1) return;
+          bgStarted = true;
+          if (isFinite(fg.duration) && fg.duration <= slot) bg.loop = true;
+          if (startAt > 0) {
+            try { bg.currentTime = startAt; } catch (e) {}
+          }
+          playMuted(bg);
+        }
+        function videoFailed() {
+          if (gen !== saverGen || !saverOn) return;
+          if (el.parentNode !== saverLayers[saverCurLayer]) return;
+          slideFailed(item, gen);
+        }
+        fg.addEventListener('loadedmetadata', startForeground);
+        fg.addEventListener('canplay', startForeground);
+        bg.addEventListener('loadedmetadata', startBackground);
+        bg.addEventListener('canplay', startBackground);
+        fg.addEventListener('error', videoFailed);
+        if (fg.readyState >= 1) startForeground();
+        fg.src = item.url;
+        bg.src = item.url;
+      } else {
+        bg = document.createElement('img');
+        bg.className = 'saver-media saver-bg';
+        bg.alt = '';
+        bg.draggable = false;
+        fg = document.createElement('img');
+        fg.className = 'saver-media saver-fg';
+        fg.alt = '';
+        fg.draggable = false;
+        fg.addEventListener('error', function () {
+          if (gen !== saverGen || !saverOn) return;
+          if (el.parentNode !== saverLayers[saverCurLayer]) return;
+          slideFailed(item, gen);
+        });
+        el.appendChild(bg);
+        el.appendChild(fg);
+        bg.src = item.url;
+        fg.src = item.url;
+      }
+      return { el: el, item: item };
+    }
+
+    function showSlide(item, gen) {
+      var nextIdx = saverCurLayer === 0 ? 1 : 0;
+      var newLayer = saverLayers[nextIdx];
+      var oldLayer = saverCurLayer >= 0 ? saverLayers[saverCurLayer] : null;
+      clearLayer(newLayer);
+      var slide = buildSlide(item, gen);
+      newLayer.appendChild(slide.el);
+      newLayer.style.zIndex = '2';
+      if (oldLayer) oldLayer.style.zIndex = '1';
+      newLayer.classList.add('on');
+      saverCurLayer = nextIdx;
+      if (oldLayer) {
+        setTimeout(function () {
+          if (gen === saverGen && saverOn && oldLayer !== saverLayers[saverCurLayer]) {
+            clearLayer(oldLayer);
+          }
+        }, CROSSFADE_MS + 80);
+      }
+    }
+
+    function showNextSlide() {
+      if (!saverOn) return;
+      clearTimeout(saverSlideTimer);
+      saverSlideTimer = 0;
+      var item = nextMediaItem();
+      if (!item) { wakeSaver(); return; }
+      var gen = saverGen;
+      saverSlideTimer = setTimeout(function () {
+        if (gen === saverGen && saverOn) showNextSlide();
+      }, saverSlideMs);
+      showSlide(item, gen);
+      warmNextMedia();
+    }
+
+    function startSaver() {
+      if (saverOn || blackout || saverIdleMs <= 0 || !saverItems.length) return;
+      saverOn = true;
+      saverGen++;
+      clearTimeout(idleTimer);
+      idleTimer = 0;
+      clearLayer(saverLayers[0]);
+      clearLayer(saverLayers[1]);
+      saverCurLayer = -1;
+      saverBag = shuffle(saverItems.slice());
+      saverLast = '';
+      saverBad = {};
+      warmImg = null;
+      saver.classList.add('show');
+      saver.setAttribute('aria-hidden', 'false');
+      showNextSlide();
+    }
+
+    function hideSaver() {
+      if (!saverOn) return;
+      saverOn = false;
+      saverGen++;
+      clearTimeout(saverSlideTimer);
+      saverSlideTimer = 0;
+      pauseVideos(saverLayers[0]);
+      pauseVideos(saverLayers[1]);
+      saver.classList.remove('show');
+      saver.setAttribute('aria-hidden', 'true');
+      var gen = saverGen;
+      // Let the overlay fade out while the paused frame is still visible, then
+      // drop every media source so the decoder is released.
+      setTimeout(function () {
+        if (gen !== saverGen || saverOn) return;
+        clearLayer(saverLayers[0]);
+        clearLayer(saverLayers[1]);
+        saverCurLayer = -1;
+        saverBag = [];
+        warmImg = null;
+      }, WAKE_FADE_MS + 60);
+    }
+
+    function wakeSaver() {
+      if (!saverOn) return;
+      hideSaver();
+      resetIdle();
+    }
+
+    function saverPointer(e) {
+      if (!saverOn) return;
+      if (e && e.cancelable) e.preventDefault();
+      if (e && e.stopPropagation) e.stopPropagation();
+      wakeSaver();
+    }
+    ['pointerdown', 'mousedown', 'touchstart'].forEach(function (ev) {
+      saver.addEventListener(ev, saverPointer, { passive: false });
+    });
+    window.addEventListener('pointerdown', noteActivity, true);
+    window.addEventListener('mousedown', noteActivity, true);
+    window.addEventListener('touchstart', noteActivity, true);
+    window.addEventListener('keydown', noteActivity, true);
 
     // ---- feed ----------------------------------------------------------------
 
@@ -1072,6 +1511,8 @@
       if (loading) { missed.push(m); return; }
       seen[m.id] = true;
       if (blackout) return; // picked up by the history resync when the curtain lifts
+      if (saverOn) wakeSaver(); // new note: wake first, then let it drop
+      noteActivity();
       queue.push(m);
       start();
     }
@@ -1085,7 +1526,8 @@
         blackout = !!s.blackout;
         document.body.classList.toggle('curtain', blackout);
 
-        if (blackout && !was) {
+        if (blackout) {
+          if (saverOn) hideSaver();
           queue = [];
           if (active) {
             var a = active;
@@ -1096,6 +1538,7 @@
         if (was && !blackout) {
           loadHistory();
         }
+        resetIdle();
       });
 
       es.addEventListener('message', function (e) {
@@ -1104,6 +1547,7 @@
 
       es.addEventListener('hide', function (e) {
         var id = JSON.parse(e.data).id;
+        noteActivity(); // pile changed behind a showing screensaver, but don't wake it
 
         queue = queue.filter(function (m) { return m.id !== id; });
 
@@ -1122,6 +1566,7 @@
       });
 
       es.addEventListener('clear', function () {
+        noteActivity(); // pile changed behind a showing screensaver, but don't wake it
         queue = [];
         evicting = false;
         if (active) {
@@ -1155,6 +1600,7 @@
       booted = true;
       connectFeed();
       loadHistory();
+      loadSaverConfig();
     }
     if (document.fonts && document.fonts.load) {
       var fontTimer = setTimeout(boot, 1800);

@@ -1,1 +1,4 @@
 data/
+media/*
+!media/.gitkeep
+.env

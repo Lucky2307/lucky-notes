@@ -177,6 +177,7 @@
     'use strict';
 
     var MAX = 200;
+    var IDLE_SECONDS = {{.IdleSeconds}};
     var list = document.getElementById('wallList');
     var empty = document.getElementById('wallEmpty');
     var sub = document.getElementById('wallSub');
@@ -272,6 +273,20 @@
           empty.textContent = "couldn't load the archive.";
           sub.textContent = 'try reloading the page';
         });
+    }
+
+    // The archive is a deliberate view, not a screensaver target: after the
+    // same idle period as the live wall, return to / so it can take over.
+    if (IDLE_SECONDS > 0) {
+      var idleTimer = 0;
+      function armIdle() {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(function () { location.href = '/'; }, IDLE_SECONDS * 1000);
+      }
+      ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'wheel', 'scroll'].forEach(function (ev) {
+        window.addEventListener(ev, armIdle, { passive: true, capture: true });
+      });
+      armIdle();
     }
 
     load();

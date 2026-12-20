@@ -39,13 +39,13 @@ auth, no token, no path trick needed. The public side simply doesn't have those 
 
 | | |
 |---|---|
-| Language | Go (stdlib only: `net/http`, `html/template`, `embed`, `encoding/json`) |
+| Language | Go (stdlib: `net/http`, `html/template`, `embed`, `encoding/json`; one package: `github.com/joho/godotenv` for `.env`) |
 | Storage | one JSON file, keeps all messages (no storage cap); hashed anonymous-browser owner IDs for sender history. No database. |
 | Transport | SSE on `/api/feed`, localhost only. No polling, no WebSockets. |
 | Public routes | `GET /` form · `GET /api/mine` (this browser's visible notes) · `POST /api/mine/delete` (own note only) · `POST /send` · `GET /matter.min.js` |
-| Display routes | `GET /` (pile page) · `GET /wall` (message archive) · `GET /api/feed` (SSE) · `GET /api/messages?limit=N` (history) · `GET /matter.min.js` |
+| Display routes | `GET /` (pile page) · `GET /wall` (message archive) · `GET /api/feed` (SSE) · `GET /api/messages?limit=N` (history) · `GET /api/media` (screensaver list/config) · `GET /media/<name>` (media files) · `GET /matter.min.js` |
 | Physics | Matter.js 0.20 (vendored, MIT) — oriented boxes, friction, tipping; no build step |
-| Config | `PORT=8080`, `DISPLAY_PORT=8081`, `DATA_DIR`, `MAX_LEN=280` |
+| Config | `.env` in the working directory is loaded at startup (existing shell env wins; shared with Docker Compose, `.env.example` documents it): `PORT`/`PUBLIC_PORT=8080`, `DISPLAY_PORT`/`WALL_PORT=8081`, `DATA_DIR`, `MAX_LEN=280`, `MEDIA_DIR`/`MEDIA_HOST_PATH=media`, `IDLE_SECONDS=120`, `SLIDE_SECONDS=30` |
 | Admin | CLI subcommands over SSH: `blackout on/off`, `hide <id>`, `clear` |
 | Rate limit | In-memory /send burst/cooldown per cookie owner + IP fallback; `RATE_LIMIT=off` disables |
 | Size | ~500 lines total, including both HTML pages |
@@ -69,7 +69,7 @@ on plumbing.**
 **Deliberately not included**
 
 Auth · rate limits · Turnstile · cookies · slug · names · moderation · profanity filter ·
-database · WebSockets · channels · state machine · art · stats · clock · QR ·
+database · WebSockets · channels · state machine · art · stats · clock ·
 sound · admin page · kiosk session · autologin · Docker · tunnel.
 
 Every one of those is in this file's later sections, or in `archive/`.
@@ -97,20 +97,37 @@ Only after v0 has been used for a few days.
   during blackout, never exposed on the public listener. (Also on 8081 only, never tunnelled.)
 - Hardening that's actually needed at your traffic level: 280-char cap, 1 MB body limit, and the app-level `/send` burst/cooldown limiter (3 sends/20 s per browser then 30 s cooldown; 10/20 s per IP). Cloudflare edge rules can sit in front later if needed.
 
-## v2 — when you're bored: the screen does something when idle
+## v2 — the idle screensaver
 
-Your idea from D5, and better than the generative-art plan: **a folder of
-photos/videos/art you drop in yourself**, shuffled, dimmed, 30 s each, crossfade. No
-code beyond a directory listing and an `<img>`/`<video>` swap. Needs the GPU fix for
-video.
+The live wall becomes a shuffled, dimmed slideshow from a flat `media/` folder after
+**2 minutes** with no touch and no new notes (`IDLE_SECONDS=120`, `0` disables).
+Photos and videos are dropped straight into `./media` (mounted read-only at `/media`
+in Docker; `MEDIA_DIR`). Browser-native formats only — `.jpg .jpeg .jfif .png .webp
+.gif .avif` and `.mp4 .webm .m4v .mov` — with no transcoding and no extra media tooling.
+The display listener alone serves `/api/media` (config + items, **rescanned on every
+activation** so new files show up without a restart) and `/media/<name>`
+(`http.ServeContent` with Range support for video, allowed extensions, flat names,
+no dotfiles/symlinks/subdirectories). Nothing is embedded; missing or empty folder
+means the screensaver never starts. Needs the GPU `render,video` fix for smooth video.
 
-Plus the QR code, generated **offline** once and committed as an image:
+Each slide holds **30 s** (`SLIDE_SECONDS=30`) with an ~0.8 s crossfade, a shuffle
+bag with no immediate repeats, and media shown **contained over a blurred, dimmed
+cover copy of itself** (a second muted `<video>` clone for videos; plain letterbox
+if that cannot play). Only the active slide is loaded/playing. Videos are muted and
+`playsinline`; longer than 30 s picks a random start offset in `[0, duration − 30]`
+and stops at the slot end, shorter ones loop to fill the slot. A slide that fails
+to load is skipped for that session.
 
-```
-qrencode -o static/qr.png "https://luckyisk.com"
-```
-
-Shown small in a corner when idle. No QR library, no dependency.
+The screensaver is a fixed **overlay inside the live `/` page**, not a new page: the
+pile and `/api/feed` SSE stay alive underneath. The idle timer is client-side and
+resets on touch/pointer, drags, note drops, new messages, hide/clear, and blackout
+changes; it only fires when nothing is falling, dragging, or held. `blackout`
+overrides everything (overlay hidden, video paused/released). A new `message` SSE
+event wakes it first — video paused, sources cleared, overlay faded out — then the
+note drops onto the existing pile. A touch/pointerdown on the screensaver wakes it
+and that press is consumed (no accidental note grab). `hide`/`clear` update the
+pile behind the overlay without waking it. `/wall` stays the archive and returns to
+`/` after the same idle period.
 
 ## v3 — maybe, someday
 
@@ -123,8 +140,8 @@ rotation · everything else in `IDEAS.md`. Only if v1 is still fun in a month.
 
 ### Language — Go
 
-Stdlib `net/http` + `html/template` + `embed`, JSON file, `CGO_ENABLED=0`, ~8 MB static
-binary, `FROM scratch` image. Rust was the other option and is the right call only if
+Stdlib `net/http` + `html/template` + `embed` + `github.com/joho/godotenv` (`.env`
+loading), JSON file, `CGO_ENABLED=0`, ~8 MB static binary, `FROM scratch` image. Rust was the other option and is the right call only if
 the practice is the point; the app is small enough that the language doesn't matter for
 performance.
 
@@ -305,9 +322,9 @@ runs rAF only while bodies are awake — idle costs nothing. `prefers-reduced-mo
 settles each arrival synchronously and snaps it in. A resize reloads the page so boxes
 match the new pixel sizing.
 
-**D5 (blank when idle) is superseded:** the screen now always shows the pile. The
-replacement mitigation for OLED burn-in — dim after 60 s idle, or switch channels — is
-deliberately deferred ("handled later" per the user).
+**D5 (blank when idle) is superseded:** the screen shows the pile while there is
+activity, then after 2 minutes idle the v2 media screensaver overlay takes over as the
+OLED burn-in mitigation.
 
 ---
 

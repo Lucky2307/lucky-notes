@@ -9,6 +9,8 @@
 //	8081 (display)  GET /            black kiosk page
 //	                GET /wall        scrollable message archive (private)
 //	                GET /api/feed    server-sent events
+//	                GET /api/media   idle screensaver media list (private)
+//	                GET /media/<name>  screensaver media files (private)
 //	                POST /api/admin/{blackout,hide,clear}   (loopback only)
 //
 // No auth, no database, no rate limits. That is the point of v0.
@@ -40,6 +42,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/joho/godotenv"
 )
 
 //go:embed web/*.html web/matter.min.js web/fonts/*.woff2 web/favicon.svg
@@ -76,11 +80,26 @@ const (
 var maxLen = 280
 
 func init() {
+	if err := loadDotEnv(".env"); err != nil {
+		log.Printf(".env: %v", err)
+	}
 	if v := os.Getenv("MAX_LEN"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			maxLen = n
 		}
 	}
+}
+
+// loadDotEnv loads .env from the working directory via godotenv so
+// `go run .` and the binary share the same settings as Docker Compose.
+// Variables already present in the real environment always win; a missing
+// file is not an error.
+func loadDotEnv(path string) error {
+	err := godotenv.Load(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 var (
@@ -513,16 +532,23 @@ func clientIP(r *http.Request) string {
 // --------------------------------------------------------------------- app
 
 type App struct {
-	store   *Store
-	hub     *Hub
-	tmpl    *template.Template
-	limiter *Limiter
+	store        *Store
+	hub          *Hub
+	tmpl         *template.Template
+	limiter      *Limiter
+	mediaDir     string
+	idleSeconds  int
+	slideSeconds int
 }
 
 type dropData struct {
 	MaxLen int
 	Error  string
 	Body   string
+}
+
+type wallData struct {
+	IdleSeconds int
 }
 
 type sendResult struct {
@@ -683,9 +709,146 @@ func (a *App) handleDisplay(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleWall(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := a.tmpl.ExecuteTemplate(w, "wall.html", nil); err != nil {
+	if err := a.tmpl.ExecuteTemplate(w, "wall.html", wallData{IdleSeconds: a.idleSeconds}); err != nil {
 		log.Printf("render wall: %v", err)
 	}
+}
+
+// ------------------------------------------------------------- screensaver media
+
+// Browser-native formats only: the server never transcodes, it just lists a
+// flat media folder and streams files to the kiosk. The public listener never
+// exposes either route.
+var mediaKindByExt = map[string]string{
+	".jpg":  "image",
+	".jpeg": "image",
+	".jfif": "image",
+	".png":  "image",
+	".webp": "image",
+	".gif":  "image",
+	".avif": "image",
+	".mp4":  "video",
+	".webm": "video",
+	".m4v":  "video",
+	".mov":  "video",
+}
+
+var mediaTypeByExt = map[string]string{
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".jfif": "image/jpeg",
+	".png":  "image/png",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+	".avif": "image/avif",
+	".mp4":  "video/mp4",
+	".webm": "video/webm",
+	".m4v":  "video/x-m4v",
+	".mov":  "video/quicktime",
+}
+
+type mediaItem struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	Kind string `json:"kind"`
+}
+
+type mediaList struct {
+	IdleSeconds  int         `json:"idleSeconds"`
+	SlideSeconds int         `json:"slideSeconds"`
+	Items        []mediaItem `json:"items"`
+}
+
+// scanMedia lists the flat media folder on every call so files dropped in
+// while the server is running show up on the next screensaver activation.
+func (a *App) scanMedia() []mediaItem {
+	items := []mediaItem{}
+	if a.mediaDir == "" {
+		return items
+	}
+	entries, err := os.ReadDir(a.mediaDir)
+	if err != nil {
+		return items
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		kind, ok := mediaKindByExt[strings.ToLower(filepath.Ext(name))]
+		if !ok {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		items = append(items, mediaItem{
+			Name: name,
+			URL:  "/media/" + url.PathEscape(name),
+			Kind: kind,
+		})
+	}
+	return items
+}
+
+func (a *App) handleMediaList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, mediaList{
+		IdleSeconds:  a.idleSeconds,
+		SlideSeconds: a.slideSeconds,
+		Items:        a.scanMedia(),
+	})
+}
+
+// handleMediaFile streams one file from the media folder with Range support
+// (needed for video). Names are flat, cannot start with a dot, and must carry
+// an allowed extension; symlinks and anything that is not a regular file are
+// refused.
+func (a *App) handleMediaFile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if a.mediaDir == "" {
+		http.NotFound(w, r)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/media/")
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") ||
+		strings.ContainsAny(name, "/\\\x00") || filepath.Base(name) != name {
+		http.NotFound(w, r)
+		return
+	}
+	ctype, ok := mediaTypeByExt[strings.ToLower(filepath.Ext(name))]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	full := filepath.Join(a.mediaDir, name)
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
 // handleFavicon serves the embedded clover site icon on both listeners.
@@ -959,7 +1122,20 @@ func runServe() error {
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv("RATE_LIMIT")), "off") {
 		limiter = NewLimiter()
 	}
-	app := &App{store: store, hub: NewHub(), tmpl: tmpl, limiter: limiter}
+	idleSeconds := envInt("IDLE_SECONDS", 120)
+	slideSeconds := envInt("SLIDE_SECONDS", 30)
+	if slideSeconds < 1 {
+		slideSeconds = 30
+	}
+	app := &App{
+		store:        store,
+		hub:          NewHub(),
+		tmpl:         tmpl,
+		limiter:      limiter,
+		mediaDir:     env("MEDIA_DIR", env("MEDIA_HOST_PATH", "media")),
+		idleSeconds:  idleSeconds,
+		slideSeconds: slideSeconds,
+	}
 
 	pub := http.NewServeMux()
 	pub.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -999,6 +1175,8 @@ func runServe() error {
 	disp.HandleFunc("/wall", app.handleWall)
 	disp.HandleFunc("/api/feed", app.handleFeed)
 	disp.HandleFunc("/api/messages", app.handleMessages)
+	disp.HandleFunc("/api/media", app.handleMediaList)
+	disp.HandleFunc("/media/", app.handleMediaFile)
 	disp.HandleFunc("/matter.min.js", app.handleMatter)
 	disp.HandleFunc("/fonts/", app.handleFont)
 	disp.HandleFunc("/favicon.svg", app.handleFavicon)
@@ -1006,8 +1184,10 @@ func runServe() error {
 	disp.HandleFunc("/api/admin/hide", app.handleHide)
 	disp.HandleFunc("/api/admin/clear", app.handleClear)
 
-	pubAddr := env("BIND_ADDR", "127.0.0.1") + ":" + env("PORT", "8080")
-	dispAddr := env("BIND_ADDR", "127.0.0.1") + ":" + env("DISPLAY_PORT", "8081")
+	// PUBLIC_PORT / WALL_PORT are the Compose-facing names in .env; PORT /
+	// DISPLAY_PORT remain the direct overrides (and what containers set).
+	pubAddr := env("BIND_ADDR", "127.0.0.1") + ":" + env("PORT", env("PUBLIC_PORT", "8080"))
+	dispAddr := env("BIND_ADDR", "127.0.0.1") + ":" + env("DISPLAY_PORT", env("WALL_PORT", "8081"))
 
 	s1 := &http.Server{Addr: pubAddr, Handler: pub, ReadHeaderTimeout: 5 * time.Second}
 	s2 := &http.Server{Addr: dispAddr, Handler: disp, ReadHeaderTimeout: 5 * time.Second}
@@ -1021,6 +1201,10 @@ func runServe() error {
 
 	log.Printf("public  http://%s/  (drop form)", pubAddr)
 	log.Printf("display http://%s/  (kiosk page)", dispAddr)
+	if idleSeconds > 0 {
+		log.Printf("media   %s (%d files; screensaver after %ds, %ds each)",
+			app.mediaDir, len(app.scanMedia()), idleSeconds, slideSeconds)
+	}
 
 	select {
 	case <-ctx.Done():
@@ -1040,7 +1224,7 @@ func runServe() error {
 // ---------------------------------------------------------------------- cli
 
 func runClient(args []string) error {
-	base := "http://127.0.0.1:" + env("DISPLAY_PORT", "8081")
+	base := "http://127.0.0.1:" + env("DISPLAY_PORT", env("WALL_PORT", "8081"))
 
 	switch args[0] {
 	case "serve":
@@ -1112,18 +1296,33 @@ func usage() {
   deckpost clear            forget every message
 
 env:
+  A .env file in the working directory is loaded at startup; existing
+  environment variables take precedence over it.
+
   BIND_ADDR=127.0.0.1  listen address (0.0.0.0 in containers)
-  PORT=8080          public listener (tunnelled)
-  DISPLAY_PORT=8081  display listener (loopback only)
+  PORT / PUBLIC_PORT=8080    public listener (tunnelled)
+  DISPLAY_PORT / WALL_PORT=8081  display listener (loopback only)
   DATA_DIR=data      where messages.json lives
   MAX_LEN=280        message length cap
   RATE_LIMIT=off     disable the /send burst/cooldown limiter
+  MEDIA_DIR / MEDIA_HOST_PATH=media  photos/videos folder for the screensaver
+  IDLE_SECONDS=120   idle time before the screensaver starts (0 disables)
+  SLIDE_SECONDS=30   how long each screensaver slide stays up
 `)
 }
 
 func env(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
+	}
+	return def
+}
+
+func envInt(key string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			return n
+		}
 	}
 	return def
 }

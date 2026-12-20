@@ -12,8 +12,12 @@ services:
       BIND_ADDR: "0.0.0.0"
       DATA_DIR: /data
       MAX_LEN: "${MAX_LEN:-280}"
+      MEDIA_DIR: /media
+      IDLE_SECONDS: "${IDLE_SECONDS:-120}"
+      SLIDE_SECONDS: "${SLIDE_SECONDS:-30}"
     volumes:
       - ./data:/data
+      - "${MEDIA_HOST_PATH:-./media}:/media:ro"
     ports:
       - "127.0.0.1:${PUBLIC_PORT:-18080}:18080"
       - "127.0.0.1:${WALL_PORT:-18081}:18081"
