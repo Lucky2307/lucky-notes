@@ -42,7 +42,7 @@ auth, no token, no path trick needed. The public side simply doesn't have those 
 | Language | Go (stdlib: `net/http`, `html/template`, `embed`, `encoding/json`; one package: `github.com/joho/godotenv` for `.env`) |
 | Storage | one JSON file, keeps all messages (no storage cap); hashed anonymous-browser owner IDs for sender history. No database. |
 | Transport | SSE on `/api/feed`, localhost only. No polling, no WebSockets. |
-| Public routes | `GET /` form · `GET /api/mine` (this browser's visible notes) · `POST /api/mine/delete` (own note only) · `POST /send` · `GET /matter.min.js` |
+| Public routes | `GET /` form (with Open Graph / Twitter Card metadata) · `GET /api/mine` (this browser's visible notes) · `POST /api/mine/delete` (own note only) · `POST /send` · `GET /matter.min.js` · `GET /favicon.svg` · `GET /og.png` (1200×630 link-preview card) |
 | Display routes | `GET /` (pile page) · `GET /wall` (message archive) · `GET /api/feed` (SSE) · `GET /api/messages?limit=N` (history) · `GET /api/media` (screensaver list/config) · `GET /media/<name>` (media files) · `GET /matter.min.js` |
 | Physics | Matter.js 0.20 (vendored, MIT) — oriented boxes, friction, tipping; no build step |
 | Config | `.env` in the working directory is loaded at startup (existing shell env wins; shared with Docker Compose, `.env.example` documents it): `PORT`/`PUBLIC_PORT=8080`, `DISPLAY_PORT`/`WALL_PORT=8081`, `DATA_DIR`, `MAX_LEN=280`, `MEDIA_DIR`/`MEDIA_HOST_PATH=media`, `IDLE_SECONDS=120`, `IMAGE_SECONDS=10`, `VIDEO_SECONDS=30` |
@@ -247,8 +247,12 @@ hidden notes fade out with a slight blur. The display waits for Caveat to load (
 fallback) before replaying history, so the 3:2 box measurements use the real glyphs.
 The drop form is a cream paper composer card on a warm near-black desk backdrop
 (`#050505` with a low amber radial falloff and grain), headed “leave @lucky a note”
-(also the page `<title>`), with a Fraunces headline,
-**Instrument Sans** UI text and amber accents. Sending posts in the background with no
+(also the page `<title>`), with a Fraunces headline, **Instrument Sans** UI text and
+amber accents. The public `<head>` also carries Open Graph + Twitter Card
+(`summary_large_image`) metadata pointing at the embedded 1200×630 `/og.png` card
+(cream note on the dark desk with the clover, headline, sample handwritten note and
+dashed paper-plane trail), served only on the public listener so pasted luckyisk.com
+links unfurl with a rich preview. Sending posts in the background with no
 reload and no query flag. Instead of a popup panel, the **whole cream composer card**
 folds into a paper dart: an overlay matched to the card's exact bounds, radius and paper
 shading (showing the just-sent note text for the first beat) fades the text, clips its

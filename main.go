@@ -46,7 +46,7 @@ import (
 	"github.com/joho/godotenv"
 )
 
-//go:embed web/*.html web/matter.min.js web/fonts/*.woff2 web/favicon.svg web/msg_notif.mp3
+//go:embed web/*.html web/matter.min.js web/fonts/*.woff2 web/favicon.svg web/og.png web/msg_notif.mp3
 var webFS embed.FS
 
 // Fonts are embedded and served by explicit name so the public listener never
@@ -948,6 +948,24 @@ func (a *App) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
+// handleOGImage serves the public 1200x630 link-preview image for
+// Open Graph / Twitter cards.
+func (a *App) handleOGImage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	raw, err := webFS.ReadFile("web/og.png")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(raw)
+}
+
 // handleFavicon serves the embedded clover site icon on both listeners.
 func (a *App) handleFavicon(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -1333,6 +1351,7 @@ func runServe() error {
 	})
 	pub.HandleFunc("/fonts/", app.handleFont)
 	pub.HandleFunc("/favicon.svg", app.handleFavicon)
+	pub.HandleFunc("/og.png", app.handleOGImage)
 	pub.HandleFunc("/api/mine", app.handleMine)
 	pub.HandleFunc("/api/mine/delete", app.handleMineDelete)
 	pub.HandleFunc("/matter.min.js", app.handleMatter)
