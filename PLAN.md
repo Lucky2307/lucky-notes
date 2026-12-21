@@ -115,8 +115,8 @@ embedded; missing or empty folder means the screensaver never starts. Needs the 
 Images hold **10 s** (`IMAGE_SECONDS=10`) and videos hold **30 s** (`VIDEO_SECONDS=30`)
 with an ~0.8 s crossfade, a shuffle
 bag with no immediate repeats, and media shown **contained over a blurred, dimmed
-cover copy of itself** (photos slowly zoom in from 1× to 1.07× over their slide;
-videos stay static) (a second muted `<video>` clone for videos; plain letterbox
+cover copy of itself** (photos get a random gentle motion per slide — zoom in,
+zoom out, drift left, or drift right — without immediate repeats; videos stay static) (a second muted `<video>` clone for videos; plain letterbox
 if that cannot play). Only the active slide is loaded/playing. Videos are muted and
 `playsinline`; longer than 30 s picks a random start offset in `[0, duration − 30]`
 and stops at the slot end, shorter ones loop to fill the slot. A slide that fails
@@ -269,7 +269,10 @@ flies, so it behaves like a pencil tracing behind the plane. After the flight en
 complete trace stays in place and simply fades out over ~0.65 s. Afterwards the cleared composer returns
 with a soft ~0.8 s fade-in and leaves focus alone: there is no autofocus or programmatic
 `focus()`, so the text box is only focused when the user taps it and mobile keyboards
-do not pop up on load or after sending. A
+do not pop up on load or after sending. Enter sends (matching the mobile keyboard's
+send key), Shift+Enter adds a newline, and Ctrl/Cmd+Enter still sends; an unfinished
+draft is saved to `localStorage` as you type, restored on refresh, and cleared after a
+successful send. A
 screen-reader-only status announces the send, while validation errors appear inline in
 the hint line. After the plane lands (or when existing notes load), the hint line
 becomes two short tips: “drag a note to move it around” and “hold a note still for 2

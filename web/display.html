@@ -273,15 +273,30 @@
     object-fit: contain;
     filter: brightness(.72) saturate(.94);
   }
-  /* Photos slowly push in over their whole slide; videos stay still. */
+  /* Photos get one of four gentle motions over their whole slide; videos stay still. */
   .saver-slide.saver-image .saver-fg {
     transform-origin: center center;
-    animation: saverPhotoZoom var(--saver-zoom-ms, 10000ms) linear both;
+    animation-name: var(--saver-photo-anim, saverPhotoZoomIn);
+    animation-duration: var(--saver-zoom-ms, 10000ms);
+    animation-timing-function: linear;
+    animation-fill-mode: both;
     will-change: transform;
   }
-  @keyframes saverPhotoZoom {
+  @keyframes saverPhotoZoomIn {
     from { transform: scale(1); }
     to { transform: scale(1.07); }
+  }
+  @keyframes saverPhotoZoomOut {
+    from { transform: scale(1.07); }
+    to { transform: scale(1); }
+  }
+  @keyframes saverPhotoDriftLeft {
+    from { transform: translate3d(1.4%, 0, 0) scale(1.05); }
+    to { transform: translate3d(-1.4%, 0, 0) scale(1.05); }
+  }
+  @keyframes saverPhotoDriftRight {
+    from { transform: translate3d(-1.4%, 0, 0) scale(1.05); }
+    to { transform: translate3d(1.4%, 0, 0) scale(1.05); }
   }
 
   /* Each note is a 3:2 paper tile in the physics world. JS sets font-size,
@@ -549,6 +564,8 @@
     var saverBag = [];
     var saverLast = '';
     var saverBad = {};
+    var saverLastPhotoAnim = '';
+    var PHOTO_MOTIONS = ['saverPhotoZoomIn', 'saverPhotoZoomOut', 'saverPhotoDriftLeft', 'saverPhotoDriftRight'];
     var saverItems = [];
     var saverIdleMs = 120000;
     var saverImageMs = 10000;
@@ -1429,6 +1446,14 @@
       }, 300);
     }
 
+    function nextPhotoMotion() {
+      var choices = PHOTO_MOTIONS.filter(function (m) { return m !== saverLastPhotoAnim; });
+      if (!choices.length) choices = PHOTO_MOTIONS;
+      var pick = choices[Math.floor(Math.random() * choices.length)];
+      saverLastPhotoAnim = pick;
+      return pick;
+    }
+
     function buildSlide(item, gen) {
       var el = document.createElement('div');
       el.className = 'saver-slide';
@@ -1501,6 +1526,7 @@
       } else {
         el.classList.add('saver-image');
         el.style.setProperty('--saver-zoom-ms', saverImageMs + 'ms');
+        el.style.setProperty('--saver-photo-anim', nextPhotoMotion());
         bg = document.createElement('img');
         bg.className = 'saver-media saver-bg';
         bg.alt = '';

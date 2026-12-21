@@ -598,6 +598,18 @@
     var sending = false;
     var planeTimer = 0, statusTimer = 0, planeAnim = null;
     var trailTimer = 0, trailRevealAnim = null, trailFadeAnim = null;
+    var DRAFT_KEY = 'deck_draft';
+
+    function saveDraft() {
+      try {
+        if (ta.value) localStorage.setItem(DRAFT_KEY, ta.value);
+        else localStorage.removeItem(DRAFT_KEY);
+      } catch (e) {}
+    }
+
+    function clearDraft() {
+      try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+    }
 
     function prefersReduced() {
       return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -853,16 +865,26 @@
 
     ta.addEventListener('input', function () {
       resetError();
+      saveDraft();
       sync();
     });
+
+    try {
+      if (!ta.value) {
+        var savedDraft = localStorage.getItem(DRAFT_KEY);
+        if (savedDraft) ta.value = savedDraft;
+      }
+    } catch (e) {}
     sync();
 
-    // Ctrl/Cmd+Enter sends; plain Enter makes a newline.
+    // Enter sends (matching the mobile keyboard's send key); Shift+Enter adds
+    // a newline, and Ctrl/Cmd+Enter sends as before.
     ta.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        if (!send.disabled) form.requestSubmit();
-      }
+      if (e.key !== 'Enter') return;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.shiftKey) return;
+      e.preventDefault();
+      if (!send.disabled) form.requestSubmit();
     });
 
     // Send in the background: no reload, no query flag; the confirmation is
@@ -899,6 +921,7 @@
       }).then(function () {
         sending = false;
         ta.value = '';
+        clearDraft();
         hint.classList.remove('err');
         sync();
         showSent(body);
