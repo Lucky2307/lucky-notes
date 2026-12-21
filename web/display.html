@@ -572,6 +572,8 @@
     var saverVideoMs = 30000;
     var saverConfigLoaded = false;
     var saverSlideTimer = 0;
+    var gamepadTimer = 0;
+    var rbWasDown = false;
     var warmImg = null;
     var idleTimer = 0;
     var activitySeq = 0;
@@ -1583,10 +1585,42 @@
       warmNextMedia();
     }
 
+    function rightBumperDown() {
+      if (!navigator.getGamepads) return false;
+      var pads;
+      try { pads = navigator.getGamepads(); } catch (e) { return false; }
+      for (var i = 0; i < pads.length; i++) {
+        var gp = pads[i];
+        if (!gp || !gp.buttons) continue;
+        var b = gp.buttons[5]; // standard mapping: right bumper (R1)
+        if (b && (b.pressed || b.value > 0.5)) return true;
+      }
+      return false;
+    }
+
+    function startGamepadWatch() {
+      if (gamepadTimer || !navigator.getGamepads) return;
+      rbWasDown = rightBumperDown();
+      gamepadTimer = setInterval(function () {
+        var down = rightBumperDown();
+        if (down && !rbWasDown && saverOn) showNextSlide();
+        rbWasDown = down;
+      }, 50);
+    }
+
+    function stopGamepadWatch() {
+      if (gamepadTimer) {
+        clearInterval(gamepadTimer);
+        gamepadTimer = 0;
+      }
+      rbWasDown = false;
+    }
+
     function startSaver() {
       if (saverOn || blackout || saverIdleMs <= 0 || !saverItems.length) return;
       saverOn = true;
       saverGen++;
+      startGamepadWatch();
       clearTimeout(idleTimer);
       idleTimer = 0;
       clearLayer(saverLayers[0]);
@@ -1604,6 +1638,7 @@
     function hideSaver() {
       if (!saverOn) return;
       saverOn = false;
+      stopGamepadWatch();
       saverGen++;
       clearTimeout(saverSlideTimer);
       saverSlideTimer = 0;
@@ -1643,6 +1678,15 @@
     window.addEventListener('mousedown', noteActivity, true);
     window.addEventListener('touchstart', noteActivity, true);
     window.addEventListener('keydown', noteActivity, true);
+
+    // While the screensaver is showing, ArrowRight (or the Deck's right
+    // bumper, polled through the Gamepad API) skips to the next queued item.
+    window.addEventListener('keydown', function (e) {
+      if (!saverOn || e.key !== 'ArrowRight' || e.repeat ||
+          e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      showNextSlide();
+    });
 
     // ---- feed ----------------------------------------------------------------
 

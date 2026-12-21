@@ -126,7 +126,10 @@ The screensaver is a fixed **overlay inside the live `/` page**, not a new page:
 pile and `/api/feed` SSE stay alive underneath. The idle timer is client-side and
 resets on touch/pointer, drags, note drops, new messages, hide/clear, and blackout
 changes; it only fires when nothing is falling, dragging, or held. `blackout`
-overrides everything (overlay hidden, video paused/released). A new `message` SSE
+overrides everything (overlay hidden, video paused/released). While the screensaver
+is showing, ArrowRight on a keyboard or the right bumper (R1, standard Gamepad API
+button index 5) on a Steam Deck skips to the next queued item and restarts that
+slide's timer. A new `message` SSE
 event wakes it first — video paused, sources cleared, overlay faded out — then the
 note drops onto the existing pile. A touch/pointerdown on the screensaver wakes it
 and that press is consumed (no accidental note grab). `hide`/`clear` update the
